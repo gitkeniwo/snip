@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-03
+
 ### Added
 
 - **Token-efficient reads for agents.** All opt-in; default output is unchanged.
@@ -681,6 +683,7 @@ Initial release, distributed as prebuilt binaries and through the
 - An agent skill under `skills/snip/` describing the CLI and data model.
 - CI, deep-test, and release-build workflows covering Linux, macOS, and Windows.
 
+[0.7.0]: https://github.com/gitkeniwo/snip/compare/v0.6.4...v0.7.0
 [0.6.4]: https://github.com/gitkeniwo/snip/compare/v0.6.3...v0.6.4
 [0.6.3]: https://github.com/gitkeniwo/snip/compare/v0.6.2...v0.6.3
 [0.6.2]: https://github.com/gitkeniwo/snip/compare/v0.6.1...v0.6.2

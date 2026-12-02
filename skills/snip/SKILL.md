@@ -5,7 +5,7 @@ description: Operate a snip snippet library from the command line — the filesy
 
 # Using the snip CLI
 
-Written for **snip 0.6.4**. If `snip --version` differs, re-fetch this skill
+Written for **snip 0.7.0**. If `snip --version` differs, re-fetch this skill
 from `https://github.com/gitkeniwo/snip/tree/v<that version>/skills/snip`.
 
 A library is a `*.sniplib` directory; each snippet is a package directory with a
