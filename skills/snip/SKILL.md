@@ -1,6 +1,6 @@
 ---
 name: snip
-description: Operate a snip snippet library from the command line — the filesystem-native code-snippet manager (`*.sniplib` directories) that replaces SnippetsLab. Use whenever the user wants to save, find, read, edit, tag, move, or delete code snippets, mentions `snip`, a `.sniplib` library, `snippet.toml`, or "my snippet library", or asks you to pull a saved command, config, or script from their collection, even without naming the tool. Covers the vocabulary, JSON contract, token-efficient reads, and the `--if-hash` workflow for editing safely alongside a human.
+description: Operate a snip snippet library from the command line — the filesystem-native code-snippet manager (`*.sniplib` directories) that replaces SnippetsLab. Use whenever the user wants to save, find, read, edit, tag, move, or delete code snippets, mentions `snip`, a `.sniplib` library, `snippet.toml`, or "my snippet library", asks you to pull a saved command, config, or script from their collection, or pastes a snip citation such as `937caecb` or `937caecb#2`, even without naming the tool. Covers the vocabulary, JSON contract, token-efficient reads, and the `--if-hash` workflow for editing safely alongside a human.
 ---
 
 # Using the snip CLI
@@ -28,7 +28,8 @@ one content file, 1-based, ordered. **note** = Markdown on one fragment;
 **README** = Markdown on the whole snippet. **folder** = real directory
 (`Data/Queries`); Uncategorized = `""`. **fingerprint** = BLAKE3 over the whole
 snippet, computed on read; the concurrency token. **locked** snippets refuse
-writes: respect it. Full table: `references/workflows.md`.
+writes (`conflict`, exit 4, message says "locked"): ask the user before
+unlocking. Full table: `references/workflows.md`.
 
 ## Library and selectors
 
@@ -37,14 +38,16 @@ default. If the user names no library, run with none: "my snippets" is the
 default. `snip info --output json` shows which one won.
 
 A `<SELECTOR>` is a package path, a UUID prefix (≥8 hex), an exact title, or
-`folder/title`. Prefer the UUID you just got from a search. Ambiguous titles are
-an error. Fragments: `--fragment N` (1-based) or a UUID prefix.
+`folder/title`. Prefer the citation you just got from a search. An ambiguous
+title is `not_found` (exit 3) whose `hint` lists candidate package paths; each
+is itself a selector. Fragments: `--fragment N` (1-based) or a UUID prefix.
 
 A **citation** (`937caecb`, `937caecb#2`) is a UUID prefix plus an optional
 `#n` fragment; a bare run of 8+ hex digits in text is one. It is a selector:
 `show` marks the cited fragment (`cited_fragment`), `cat`/`path`/`open`/`edit`
 act on it. Don't add `--fragment`; whole-snippet commands (`delete`,
-`fragment …`, `gist …`) reject `#n`. Cite back with the `citation` field.
+`fragment …`, `gist …`) reject `#n`. Every `list`, `search` and `show` row
+carries a `citation` field: cite back with it.
 
 ## Reading (spend bytes on purpose)
 
@@ -72,6 +75,7 @@ act on it. Don't add `--fragment`; whole-snippet commands (`delete`,
   go to stderr, never into the content.
 - **A read with `truncated: true` is not the content.** Read the rest before
   quoting it or editing from it.
+- `cat` without `--fragment` prints fragment 1 only (stderr notes the count).
 - `list --brief` gives compact rows; plain `list`/`search`/`show` keep the full
   shapes. `--folder X` includes subfolders (`--no-subfolders` to stop).
 - Search extras: `--regex`, `--field title|tag|readme|content|note`, `-m N`.
@@ -83,15 +87,18 @@ act on it. Don't add `--fragment`; whole-snippet commands (`delete`,
 
 ```bash
 snip create --title Greeter --folder Scripts --tag demo --language bash \
-  --content 'echo hello' --output json
-HASH=$(snip show Greeter --output json | jq -r .fingerprint)
-snip edit Greeter --content 'echo hi' --if-hash "$HASH" --output json
+  --content 'echo hello' --brief --output json      # → snippet.id, fingerprint
+HASH=$(snip show 79d92dea --outline --output json | jq -r .fingerprint)
+snip edit 79d92dea --content 'echo hi' --if-hash "$HASH" --brief --output json
 ```
 
 - `--if-hash` takes the full fingerprint or any prefix of **16+ hex chars**
   (what brief rows print). Shorter or non-hex → exit 2.
-- A stale hash → `conflict` (exit 4): re-read, reassess, retry. `--force`
-  only when the user said to overwrite.
+- A stale hash → `conflict` (exit 4): re-read, reassess, retry. Never drop
+  `--if-hash` to get past it unless the user said to overwrite.
+- `--force` bypasses the **lock**, not the hash: an `--if-hash` you pass is still
+  checked. Unlocking needs it (`edit X --unlock --force --if-hash …`), so only
+  unlock when the user asked.
 - Every mutation returns `changes.new_fingerprint`; reuse it for the next edit.
   Add `--brief` to `create`, `edit` and `fragment` so the result doesn't echo
   the whole snippet back.
@@ -100,6 +107,8 @@ snip edit Greeter --content 'echo hi' --if-hash "$HASH" --output json
   replaces just those lines. Never round-trip the whole fragment.
 - A hash from search/list is fine for **metadata** changes (tag, move, rename,
   pin, delete). Before replacing content, read the content first.
+- **`edit --tag` replaces the whole tag set.** To add one, pass the existing
+  tags plus the new one; `--clear-tags` removes all.
 - `edit` needs at least one structured flag (`--title --folder --tag
   --clear-tags --pin --lock --content --note --readme --language
   --fragment-title --fragment`). Bare `snip edit` opens `$EDITOR`: a human
@@ -119,9 +128,11 @@ snip edit Greeter --content 'echo hi' --if-hash "$HASH" --output json
 
 ## Errors
 
-JSON errors: `{"error":{"code","message"}}`. `io_error` 1 · `usage_error` 2 (fix
-the command) · `no_library`/`not_found` 3 (set the library; list to find the
-real selector) · `conflict` 4 (re-read) · `validation_error` 5 (`snip doctor`).
+JSON errors: `{"error":{"code","message","hint"?}}`; a `hint` says what to do
+next. `io_error` 1 · `usage_error` 2 (fix the command) · `no_library`/`not_found`
+3 (set the library; pick a `hint` candidate or list to find the real selector) ·
+`conflict` 4 (re-read; or the snippet is locked) · `validation_error` 5
+(`snip doctor`).
 
 ## Reference
 

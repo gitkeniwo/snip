@@ -7,7 +7,7 @@ when each section is worth reading.
 
 - Choosing the library · Organizing (and matching a folder the user named) ·
   Deleting · Backing up · Sharing · Health
-- Full vocabulary table · Original reading notes · Writing safely, in full
+- Full vocabulary table · Reading, in detail · Writing safely, in full
 
 ## Choosing the library
 
@@ -44,6 +44,7 @@ the prompt.
 
 ```bash
 snip edit <selector> --folder "Scripts/Shell"   # move a snippet ("" = Uncategorized)
+snip edit <selector> --tag old1 --tag old2 --tag new  # --tag REPLACES the set
 snip folder create "Scripts/Shell"
 snip folder rename "Scripts/Shell" "Bash"       # new name is ONE path component
 snip folder move "Scripts/Shell" "Archive/Shell" # full destination path
@@ -203,7 +204,8 @@ the CLI prints and what the TUI shows.
 | **tag** | A free-form label. Tags live in `tags.toml` and survive even when no snippet uses them. |
 | **trash** | Soft-deleted snippets under `trash/`, each with an `entry_id`. Restorable until purged. |
 | **fingerprint** | A BLAKE3 hash over the snippet's manifest, README, fragments, and notes. It changes whenever anything in the snippet changes, and it is computed on read, never stored. This is the concurrency token. |
-| **pinned / locked** | Pinned sorts first. Locked refuses mutation until unlocked — respect it rather than forcing past it. |
+| **pinned / locked** | Pinned sorts first. Locked refuses mutation (`conflict`, exit 4) until unlocked; unlocking itself needs `--force`, so only unlock when the user asks. |
+| **citation** | A UUID prefix (8+ hex) plus optional `#n`, e.g. `937caecb#2`. A selector, and the `citation` field on every row. |
 
 Two naming traps worth knowing: `Fragment` is the *default fragment title*, so
 untitled fragments genuinely display as "Fragment", and the word "snippet"
@@ -212,14 +214,16 @@ refers to the whole entry, never to a single file.
 
 ## Reading, in detail (search flags, folder filters)
 
+`SKILL.md` gives the token-efficient order (locate with `search --brief`,
+outline, then read one fragment or line range). This section covers the flags.
+
 ```bash
-snip list --output json                       # all snippets, no content
-snip list --sort modified --output json       # manual | title | modified | created
-snip list --folder Code --output json         # Code and everything under it
-snip search "docker compose" --output json    # titles, tags, notes, and content
-snip show <selector> --output json            # one snippet, everything, with content
-snip cat <selector> --fragment 2              # raw fragment bytes, no decoration
-snip path <selector> --fragment 1             # absolute path to a managed file
+snip search "docker compose" --brief -m 20 --output json   # one row per snippet
+snip list --brief --sort modified --output json            # modified | title | created
+snip list --folder Code --brief --output json              # Code and everything under it
+snip show <selector> --outline --output json               # structure, no text
+snip cat <selector> --fragment 2 --lines 10:40             # raw bytes of a slice
+snip path <selector> --fragment 1                          # absolute path to a managed file
 ```
 
 Humans can use `snip <selector>` as an exact shorthand for `snip preview
@@ -230,30 +234,29 @@ json` or `cat`.
 
 **Search the library with `snip search`, not `rg`.** Both read the same files,
 but `rg` returns paths inside package directories that you then have to map back
-to snippets, and it cannot see titles or tags at all. `snip search` knows the
-structure: it searches titles, tags, README, fragment content, and notes, scores
-them (title beats tags beats content), and hands back snippet IDs, folders, and
-fingerprints. `cat` is the right move when you want to pipe content somewhere —
-it emits nothing but the fragment.
+to snippets, and it cannot see titles or tags at all. `snip search` searches
+titles, tags, README, fragment content, and notes, scores them (title beats tags
+beats content), and hands back snippet IDs, citations, folders, and
+fingerprints.
 
-When a snippet has multiple fragments and `--fragment` is omitted, `cat` still
-prints only fragment 1 and writes a selection note to stderr.
+Without `--brief`, search emits one row per matching *line*, with `line` and
+`excerpt`; use that form only when you want `--context`:
 
 ```bash
-snip search 'kubectl (apply|rollout)' --regex     # full regex, not just substrings
-snip search "rollout" --context 2                 # surrounding lines, like rg -C
-snip search "deploy" --field title --field tag    # narrow the domain
-snip search "deploy" --limit 10                   # top N after scoring
+snip search 'kubectl (apply|rollout)' --regex --brief  # full regex, not just substrings
+snip search "rollout" --context 2 -m 10               # per-line rows with surrounding lines
+snip search "deploy" --field title --field tag --brief # narrow the domain
 ```
 
 - `--regex` is case-insensitive like the rest of search; put `(?-i)` in the
   pattern to opt out. An unparsable pattern is a `usage_error`, not silence.
-- `--context N` fills `context_before` / `context_after` on each result, so you
-  can judge a match without a follow-up read. They are omitted when unused.
+- `--context N` fills `context_before` / `context_after` on each per-line row,
+  so you can judge a match without a follow-up read. It conflicts with
+  `--brief`.
 - `--field` takes `title`, `tag`, `readme`, `content`, or `note`, repeatable.
-  Every result also reports the `field` it matched, so hits are self-describing.
-- `--limit` matters more than it looks: search emits one row per matching *line*,
-  so a common word across a large library returns a lot of rows. Cap it.
+  Every result also reports the `field` (brief: `fields`) it matched.
+- `-m`/`--limit` caps rows after scoring (with `--brief`: snippets). A common
+  word across a large library returns a lot of per-line rows, so cap it.
 
 `list` and `search` both take `--folder` and `--tag`. **`--folder Code` includes
 `Code/Rust` and everything else beneath it**, because that is how a folder reads
@@ -262,8 +265,9 @@ narrower "directly in this folder" question, and pass `--folder ""` for
 Uncategorized. Matching is case-insensitive, but only on whole path components —
 `--folder Cod` does not match `Code`.
 
-`snip cat` and `snip path` are also how you hand a snippet to another tool
-without parsing JSON at all.
+When a snippet has multiple fragments and `--fragment` is omitted, `cat` still
+prints only fragment 1 and writes a selection note to stderr. `snip cat` and
+`snip path` are how you hand a snippet to another tool without parsing JSON.
 
 
 ## Writing safely, in full
@@ -300,18 +304,20 @@ snip create \
 matters:
 
 ```bash
-# 1. Read the current fingerprint
-HASH=$(snip show Greeter --output json | jq -r .fingerprint)
+# 1. Read the current content and fingerprint (outline first if it is large)
+snip show 79d92dea --output json
+HASH=…   # .fingerprint from that read
 
 # 2. Write, asserting that nothing changed in between
-snip edit Greeter --content 'echo hello world' --if-hash "$HASH" --output json
+snip edit 79d92dea --content 'echo hello world' --if-hash "$HASH" --brief --output json
 ```
 
 If the snippet changed after step 1, step 2 fails with `conflict` (exit 4)
 instead of overwriting. That is the outcome you want: re-read, decide whether
-your change still applies, and try again. `--force` skips the check — reach for
-it only when the user has told you to overwrite, because it discards whatever
-the other writer did.
+your change still applies, and try again. Dropping `--if-hash` skips the check —
+do that only when the user has told you to overwrite, because it discards
+whatever the other writer did. `--force` is a different thing: it bypasses a
+**lock**, while an `--if-hash` passed alongside it is still enforced.
 
 Every successful mutation returns a `changes` object containing
 `old_fingerprint` and `new_fingerprint`. Keep the new one if you are about to
@@ -328,7 +334,8 @@ replacing content you have not read, read it first.
 ### What `edit` changes
 
 `snip edit <selector>` takes structured flags: `--title`, `--folder`, `--tag`
-(repeatable), `--clear-tags`, `--pin`/`--unpin`, `--lock`/`--unlock`,
+(repeatable; **replaces** the tag set, so include the tags you keep),
+`--clear-tags`, `--pin`/`--unpin`, `--lock`/`--unlock`,
 `--content`/`--content-file`, `--note`/`--note-file`/`--clear-note`,
 `--readme`/`--readme-file`/`--clear-readme`, `--language`, `--fragment-title`,
 and `--fragment` to say which fragment the content/note flags apply to.
