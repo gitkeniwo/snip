@@ -29,7 +29,8 @@ Accepted by every command:
 Optimistic-concurrency flags, accepted by every mutating command:
 `--if-hash <FINGERPRINT>` asserts the snippet is unchanged; `--force` bypasses
 locked-snippet protection (and the implicit fingerprint pin of `--lines`), but an
-explicit `--if-hash` is still checked. Unlocking a locked snippet needs `--force`.
+explicit `--if-hash` is still checked. `edit --unlock` on its own needs no
+`--force`; combined with any other change on a locked snippet, it does.
 `--if-hash` takes the full 64-character fingerprint or a lowercase hex
 prefix of at least 16 characters; anything shorter or non-hex is a `usage_error`.
 
@@ -523,5 +524,6 @@ Codes: `io_error` (1), `usage_error` (2), `no_library` (3), `not_found` (3),
 `conflict` (4), `validation_error` (5); the number is the process exit code.
 `hint`, when present, names the next command to run (for an ambiguous selector,
 the candidate package paths). A locked snippet is also `conflict`, with a message
-saying it is locked: don't re-read and retry, ask the user. `gist delete`
+saying it is locked: don't re-read and retry, ask the user, and if they agree
+run `edit --unlock` by itself before the change. `gist delete`
 without `--yes` prints `cancelled` when the prompt is declined.

@@ -97,8 +97,8 @@ snip edit 79d92dea --content 'echo hi' --if-hash "$HASH" --brief --output json
 - A stale hash → `conflict` (exit 4): re-read, reassess, retry. Never drop
   `--if-hash` to get past it unless the user said to overwrite.
 - `--force` bypasses the **lock**, not the hash: an `--if-hash` you pass is still
-  checked. Unlocking needs it (`edit X --unlock --force --if-hash …`), so only
-  unlock when the user asked.
+  checked. Unlocking doesn't need it: `edit X --unlock --if-hash …`, with no
+  other change in the same call, and only when the user asked.
 - Every mutation returns `changes.new_fingerprint`; reuse it for the next edit.
   Add `--brief` to `create`, `edit` and `fragment` so the result doesn't echo
   the whole snippet back.

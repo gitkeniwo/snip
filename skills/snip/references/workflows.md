@@ -204,7 +204,7 @@ the CLI prints and what the TUI shows.
 | **tag** | A free-form label. Tags live in `tags.toml` and survive even when no snippet uses them. |
 | **trash** | Soft-deleted snippets under `trash/`, each with an `entry_id`. Restorable until purged. |
 | **fingerprint** | A BLAKE3 hash over the snippet's manifest, README, fragments, and notes. It changes whenever anything in the snippet changes, and it is computed on read, never stored. This is the concurrency token. |
-| **pinned / locked** | Pinned sorts first. Locked refuses mutation (`conflict`, exit 4) until unlocked; unlocking itself needs `--force`, so only unlock when the user asks. |
+| **pinned / locked** | Pinned sorts first. Locked refuses mutation (`conflict`, exit 4) until unlocked. `edit --unlock` by itself needs no `--force`, but only unlock when the user asks. |
 | **citation** | A UUID prefix (8+ hex) plus optional `#n`, e.g. `937caecb#2`. A selector, and the `citation` field on every row. |
 
 Two naming traps worth knowing: `Fragment` is the *default fragment title*, so

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `snip edit --unlock` no longer needs `--force` on a locked snippet. It must be
+  the only change in the call; `--unlock` combined with other edits is still a
+  `conflict` (exit 4) without `--force`, and `--if-hash` is still enforced.
+
 ## [0.7.0] - 2026-12-03
 
 ### Added

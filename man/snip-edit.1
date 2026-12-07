@@ -28,7 +28,7 @@ Every read reports a BLAKE3 fingerprint computed from the snippet manifest, READ
 .PP
 To change part of a large fragment, pass \-\-lines A:B with \-\-content or \-\-content\-file: only those 1\-based inclusive lines are replaced, using the same range syntax as snip cat \-\-lines, and an empty replacement deletes them. Writing back exactly what cat \-\-lines printed leaves the fragment unchanged. The write is pinned to the fingerprint read for the splice. With \-\-brief, create, edit, and fragment report the brief snippet entry instead of the full snippet, so a write does not echo its text.
 .PP
-Use \-\-force only when overwriting concurrent changes or bypassing a lock is intentional. Folder rename changes one path component; folder move accepts a full destination path. Fragment positions are 1\-based.
+Use \-\-force only when overwriting concurrent changes or bypassing a lock is intentional. A locked snippet accepts \-\-unlock on its own without \-\-force, still checking any \-\-if\-hash; combining it with another change requires \-\-force. Folder rename changes one path component; folder move accepts a full destination path. Fragment positions are 1\-based.
 .PP
 The external\-editor form accepts \-\-create to create a missing snippet before opening it. It cannot be combined with \-\-if\-hash or content and metadata mutation flags; use snip create for non\-interactive creation. On a missing selector, \-\-folder, \-\-tag, and \-\-language configure the new snippet. A selector containing a slash uses everything before the final slash as the folder and the final component as the title.
 .PP

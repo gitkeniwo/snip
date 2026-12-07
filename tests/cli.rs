@@ -969,3 +969,66 @@ fn path_rejects_a_citation_with_readme_or_metadata() {
             ));
     }
 }
+
+#[test]
+fn unlock_alone_needs_no_force_but_still_checks_the_hash() {
+    let temporary = tempfile::tempdir().unwrap();
+    let library = temporary.path().join("Locks.sniplib");
+    let run = |arguments: &[&str]| {
+        Command::cargo_bin("snip")
+            .unwrap()
+            .arg("--library")
+            .arg(&library)
+            .args(["--output", "json"])
+            .args(arguments)
+            .output()
+            .unwrap()
+    };
+    let show = || -> serde_json::Value {
+        let output = run(&["show", "Guarded"]);
+        assert!(output.status.success());
+        serde_json::from_slice(&output.stdout).unwrap()
+    };
+    assert!(run(&["init", library.to_str().unwrap()]).status.success());
+    assert!(
+        run(&[
+            "create",
+            "--title",
+            "Guarded",
+            "--content",
+            "kept",
+            "--lock"
+        ])
+        .status
+        .success()
+    );
+    let before = show();
+    let hash = before["fingerprint"].as_str().unwrap();
+
+    // Anything riding along with the unlock still needs --force.
+    for extra in [
+        ["--content", "changed"].as_slice(),
+        &["--title", "Renamed"],
+        &["--pin"],
+    ] {
+        let mut arguments = vec!["edit", "Guarded", "--unlock", "--if-hash", hash];
+        arguments.extend_from_slice(extra);
+        assert_eq!(run(&arguments).status.code(), Some(4), "{extra:?}");
+    }
+    let stale = "0".repeat(64);
+    assert_eq!(
+        run(&["edit", "Guarded", "--unlock", "--if-hash", &stale])
+            .status
+            .code(),
+        Some(4)
+    );
+    assert_eq!(show(), before);
+
+    let unlocked = run(&["edit", "Guarded", "--unlock", "--if-hash", hash]);
+    assert!(
+        unlocked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&unlocked.stderr)
+    );
+    assert_eq!(show()["locked"], false);
+}
