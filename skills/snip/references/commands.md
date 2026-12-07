@@ -12,7 +12,7 @@ file is for looking up a specific flag or field name.
 - [Trash](#trash) — `delete`, `trash`, `restore`, `purge`
 - [Maintenance](#maintenance) — `doctor`, `organize`, `init`, `import`, `git`
 - [Publishing](#publishing) — `gist`
-- [Other](#other) — `open`, `config`, `keys`, `completion`, `tui`
+- [Other](#other) — `open`, `config`, `keys`, `theme`, `man`, `completion`, `tui`
 - [JSON payload shapes](#json-payload-shapes)
 
 ## Global options
@@ -27,16 +27,28 @@ Accepted by every command:
 | `--simplified-ui[=<BOOL>]` | Use square TUI bar caps without a Powerline font; bare means `true`. |
 
 Optimistic-concurrency flags, accepted by every mutating command:
-`--if-hash <FINGERPRINT>` asserts the snippet is unchanged; `--force` skips the
-assertion. `--if-hash` takes the full 64-character fingerprint or a lowercase hex
+`--if-hash <FINGERPRINT>` asserts the snippet is unchanged; `--force` bypasses
+locked-snippet protection (and the implicit fingerprint pin of `--lines`), but an
+explicit `--if-hash` is still checked. `edit --unlock` on its own needs no
+`--force`; combined with any other change on a locked snippet, it does.
+`--if-hash` takes the full 64-character fingerprint or a lowercase hex
 prefix of at least 16 characters; anything shorter or non-hex is a `usage_error`.
+
+### Selectors
+
+`<SELECTOR>` resolves in order: package path (a leading `snippets/` is
+accepted, so `snip path` output works), UUID prefix (8+ hex), exact title, then
+`folder/title` split at the last slash. A citation adds `#n` to name a fragment.
+An ambiguous title is `not_found` (3); its `hint` lists candidate package paths,
+each a valid selector.
 
 ## Reading
 
 ### `snip list`
-`--folder <FOLDER>` `--no-subfolders` `--tag <TAG>` `--sort manual|title|modified|created` `--brief`
+`--folder <FOLDER>` `--no-subfolders` `--tag <TAG>` `--sort modified|title|created` `--brief`
 
-Returns an array of snippet summaries (no content). Pinned snippets sort first
+Returns an array of snippet summaries (no content). `--sort` defaults to
+`modified` (newest first); `manual` no longer exists. Pinned snippets sort first
 in every mode. `--brief` returns compact rows instead (see
 [Brief list row](#brief-list-row-list---brief)).
 
@@ -103,10 +115,12 @@ accepting custom language values.
 `--fragment <F>` | `--readme` | `--metadata`
 
 Prints one absolute path. Default is the package directory. `--metadata` is
-`snippet.toml`.
+`snippet.toml`. A `#n` citation cannot be combined with `--readme` or
+`--metadata`.
 
 ### `snip info`
-Library metadata plus counts of snippets, fragments, folders, tags, and trash.
+`id`, `name`, `path`, `format`, `schema_version`, `created_at`, plus counts:
+`snippets`, `fragments`, `folders`, `tags`, `trash`.
 
 ## Writing
 
@@ -176,9 +190,13 @@ blocking — but pass a structured flag to actually get work done.
 
 ### `snip tag <SUBCOMMAND>`
 
-`list`, `rename <OLD> <NEW>`, `delete <TAG>`. Rename and delete apply across
-every snippet and report how many were touched. Tags persist in `tags.toml`
-after their last use, so a tag with count 0 is normal, not corruption.
+`list`, `rename <OLD> <NEW>`, `delete <TAG>`. `list` returns an array of tag
+names. Rename and delete apply across every snippet and report how many were
+touched. Tags persist in `tags.toml` after their last use, so a listed tag no
+snippet carries is normal, not corruption.
+
+`snip edit --tag` replaces a snippet's whole tag set; to add one tag, pass the
+existing tags too.
 
 ## Trash
 
@@ -186,14 +204,20 @@ after their last use, so a tag with count 0 is normal, not corruption.
 |---|---|
 | `delete <SELECTOR>` | Moves to trash. Accepts `--if-hash` / `--force`. |
 | `trash` | Lists entries with `entry_id`, `title`, `original_path`, `deleted_at`. |
-| `restore <ENTRY_ID>` | `--folder <DEST>` restores elsewhere. Fails with `conflict` if the original path is occupied. |
-| `purge <ENTRY_ID>` | Permanent. Requires `--yes`. |
+| `restore <ENTRY_ID>` | `--folder <DEST>` restores elsewhere. Fails with `conflict` if the original path is occupied. Returns a mutation result. |
+| `purge <ENTRY_ID>` | Permanent. Requires `--yes`; without it, `usage_error`. |
+
+`restore` and `purge` accept a unique prefix of `entry_id`.
 
 ## Maintenance
 
-- `snip doctor [--repair]` — validate; `--repair` finishes or rolls back
-  interrupted transactions. Returns `checked`, `errors`, `warnings`,
-  `pending_transactions`, `repaired`, `ok`.
+- `snip doctor [--repair]` — validate live snippets and every trash entry;
+  `--repair` finishes or rolls back interrupted transactions. Returns `checked`,
+  `checked_trash`, `errors`, `warnings`, `pending_transactions`, `repaired`,
+  `ok`. A trash entry missing `trash.toml` or `package/` is an error.
+  Cross-platform name clashes (siblings differing only in case or Unicode
+  composition, Windows device names such as `CON`, names ending in a dot or
+  space) are warnings and never change `ok`.
 - `snip organize [--dry-run]` — normalize package directory names after titles
   change. Cosmetic; identity lives in the UUID.
 - `snip init [PATH] [--name <NAME>] [--git] [--yes]` — create a library. In an
@@ -204,6 +228,10 @@ after their last use, so a tag with count 0 is normal, not corruption.
   SnippetsLab database. Always dry-run first and show the user the report, which
   counts snippets, folders, tags, fragments, notes, and attachments and flags
   normalized tags.
+- `snip git clone <REMOTE> [PATH] [--gh] [--set-default]` — clone a library.
+  `PATH` defaults to `~/<repo name>.sniplib`; `--gh` clones through `gh repo
+  clone` (accepts `OWNER/REPO`); `--set-default` records it as
+  `default_library`. Never prompts for credentials.
 - `snip git status` — Git backup status scoped to the library directory.
 - `snip git init` — make the library a Git repository when it is not one
   already. Idempotent: on a library that is already inside a repository it
@@ -219,8 +247,10 @@ after their last use, so a tag with count 0 is normal, not corruption.
 - `snip git push` — push ahead commits without committing, for example to retry
   after resolving a rejected push.
 - `snip git fetch` — fetch and prune remote-tracking refs without merging,
-  switching branches, or changing worktree files. Git mutation commands never
-  pull.
+  switching branches, or changing worktree files.
+- `snip git pull [--ff-only]` — fetch the upstream and merge it into the current
+  branch; `--ff-only` refuses a diverged branch. A conflicting merge is aborted
+  and the library left untouched. `commit`, `backup` and `push` never pull.
 
 CLI Git writes are deliberate user-triggered operations: they disable
 credential prompts and fail fast. The TUI runs manual operations on a
@@ -229,7 +259,8 @@ for `backup_on_quit`, where interactive credentials and progress still matter.
 With `[git].auto_commit_interval` set above zero, the TUI may create
 local interval commits. `[git].auto_push = true` also pushes ahead commits in a
 non-prompting background worker on that same interval. An interval of `0`
-disables both. In the TUI Git console, `f` fetches remote status, `i` changes
+disables both. `[git].auto_pull` fetches and integrates the upstream once at TUI
+startup. In the TUI Git console, `f` fetches remote status, `i` changes
 the interval, `u` toggles auto-push, `o` toggles backup-on-quit, and `a` pauses
 automatic commits and pushes for the current session.
 
@@ -277,12 +308,13 @@ on a linked snippet is a `conflict` (4); an un-publishable payload is a
   `default-library`, `output`, `color`, `preview-render`, `preview-pager`,
   `editor`, `editor-cwd`, `gui-editor`, `pager`, `default-language`,
   `default-folder`, `default-tags`,
-  `tui-theme`, `tui-sort`, `tui-density`, `tui-line-numbers`,
-  `tui-simplified-ui`,
-  `git-auto-commit-interval`,
-  `git-auto-push`, `git-backup-on-quit`. `tui-line-numbers` is boolean and
-  defaults to on. The interval is a whole number of
-  minutes, with `0` meaning all automatic Git work is off; both remaining Git
+  `tui-theme`, `tui-light-theme`, `tui-dark-theme`, `tui-sort`, `tui-density`,
+  `tui-line-numbers`, `tui-simplified-ui`, `tui-copy-path-style`,
+  `git-auto-commit-interval`, `git-auto-push`, `git-auto-pull`,
+  `git-backup-on-quit`. `tui-line-numbers` is boolean and
+  defaults to on. `tui-copy-path-style` is `quote` (default), `escape`, or
+  `raw`. The interval is a whole number of
+  minutes, with `0` meaning all automatic Git work is off; the remaining Git
   settings are boolean. `editor-cwd` accepts `inherit` (the default), `library`,
   `folder`, `snippet`, or `fragment`: these select the caller's directory, the
   library root, the containing folder, the snippet package, or the
@@ -298,6 +330,11 @@ on a linked snippet is a `conflict` (4); an un-publishable payload is a
   writes an authoritative default file and `check` reports conflicts and
   lockouts. These only describe the interactive TUI, so they are useful for
   answering a user's "what key does X" question, not for doing work.
+- `snip theme list|show|check|path|export|import|use` — inspect, validate,
+  export, import (from base16), and select TUI color themes. Human-facing;
+  `use` writes the config, so run it only when the user asks.
+- `snip man path|install|uninstall|show|generate` — manage the embedded manual
+  pages. `snip man show <page>` is the authoritative long-form reference.
 - `snip completion bash|zsh|fish` — shell completion script.
 - `snip tui [--simplified-ui[=<BOOL>]]` — interactive TUI for humans. Refuses
   to start without a terminal. **Toggle Simplified UI** in the command palette
@@ -309,6 +346,7 @@ on a linked snippet is a `conflict` (4); an un-publishable payload is a
 ```json
 {
   "id": "79d92dea-277b-453f-86e5-2f2fbbfd0f06",
+  "citation": "79d92dea",
   "title": "Greeter",
   "folder": "Scripts",
   "tags": ["demo"],
@@ -322,12 +360,13 @@ on a linked snippet is a `conflict` (4); an un-publishable payload is a
 }
 ```
 `folder` is `""` for Uncategorized. `fragments` is a count here; in `show` it is
-an array.
+an array. `citation` is the shortest unique UUID prefix (8+ digits).
 
 ### Search result (`search`)
 ```json
 {
-  "snippet_id": "79d92dea-…", "title": "Greeter", "folder": "Scripts",
+  "snippet_id": "79d92dea-…", "citation": "79d92dea",
+  "title": "Greeter", "folder": "Scripts",
   "fingerprint": "472697ff…", "field": "content",
   "fragment_id": "813f6ac6-…", "fragment_title": "Fragment",
   "line": 4, "excerpt": "kubectl rollout status deploy/api",
@@ -414,9 +453,11 @@ or folder changed. Carry `new_fingerprint` into your next `--if-hash`. With
 fragments, bytes, short fingerprint, modified_at) and no text.
 
 ### Snippet (`show`, and the `snippet` field above)
-Adds to the list entry: `readme` (string or absent), `package_path`, and
-`loaded_fragments` — an array of `{id, title, language, file, content,
-note_content, absolute_path}`. `file` is package-relative; `absolute_path` is
+Like the list entry, but with `package_path` instead of `path`, plus
+`schema_version`, `readme` (string or absent), `cited_fragment` (when the
+selector was a `#n` citation), `fragments` — the manifest array of `{id, title,
+language, file}` (plus `note` when present) — and `loaded_fragments` — an array
+of `{id, title, language, file, content, note_content, absolute_path}`. `file` is package-relative; `absolute_path` is
 what you hand to other tools.
 
 ### Trash entry (`trash`, `delete`)
@@ -477,6 +518,12 @@ line.
 ### Error (any command)
 ```json
 {"error": {"code": "conflict", "message": "snippet changed since it was read: expected 4726…, found a30c…"}}
+{"error": {"code": "not_found", "message": "snippet Greeter has no gist", "hint": "run: snip gist push <selector>"}}
 ```
-Codes: `io_error` (1), `usage_error` (2), `not_found` (3), `conflict` (4),
-`validation_error` (5); the number is the process exit code.
+Codes: `io_error` (1), `usage_error` (2), `no_library` (3), `not_found` (3),
+`conflict` (4), `validation_error` (5); the number is the process exit code.
+`hint`, when present, names the next command to run (for an ambiguous selector,
+the candidate package paths). A locked snippet is also `conflict`, with a message
+saying it is locked: don't re-read and retry, ask the user, and if they agree
+run `edit --unlock` by itself before the change. `gist delete`
+without `--yes` prints `cancelled` when the prompt is declined.

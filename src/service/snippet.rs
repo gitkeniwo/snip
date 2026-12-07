@@ -124,7 +124,9 @@ pub fn edit_snippet(
     let _lock = library.lock()?;
     let catalog = library.scan()?;
     let snippet = library.resolve_snippet(&catalog, selector)?.clone();
-    ensure_mutable(&snippet, options.force)?;
+    if !is_unlock_only(options) {
+        ensure_mutable(&snippet, options.force)?;
+    }
     ensure_hash(&snippet, options.if_hash.as_ref())?;
     if !has_edit_changes(options) {
         return Err(SnipError::usage("no changes requested"));
@@ -428,6 +430,16 @@ pub(crate) fn ensure_mutable(snippet: &Snippet, force: bool) -> Result<()> {
         )));
     }
     Ok(())
+}
+
+/// Releasing the lock is the one edit a locked snippet accepts without
+/// `force`; any other change riding along is still refused.
+fn is_unlock_only(options: &EditOptions) -> bool {
+    options.locked == Some(false)
+        && !has_edit_changes(&EditOptions {
+            locked: None,
+            ..options.clone()
+        })
 }
 
 fn has_edit_changes(options: &EditOptions) -> bool {

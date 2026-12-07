@@ -132,21 +132,25 @@ Never hand-edit anything under `.snip/`, and never write into `trash/` — use
 
 ## Recovering
 
-`snip doctor` reports `checked`, `errors`, `warnings`, `pending_transactions`,
-`repaired`, and `ok`. `snip doctor --repair` finishes or rolls back interrupted
+`snip doctor` validates live snippets and trash entries and reports `checked`,
+`checked_trash`, `errors`, `warnings`, `pending_transactions`, `repaired`, and
+`ok`. Cross-platform name clashes (case- or Unicode-only differences, Windows
+device names, trailing dot or space) are warnings. `snip doctor --repair` finishes or rolls back interrupted
 transactions left by a killed process.
 
 A library under Git is a good safety net for bulk work. `snip git status`
 reports backup state scoped to the library directory. `snip git commit` stages
 and commits library content, while `snip git backup` commits dirty content and
 pushes any local commits that are ahead of the upstream. `snip git push`
-retries the push without creating a commit. None of these commands pulls or
-resolves conflicts.
+retries the push without creating a commit. None of these pulls; `snip git
+pull` is the one command that merges the upstream, and it aborts rather than
+leaving a conflicted merge behind.
 
 Automatic Git behavior belongs to the user config, not the library format:
 `[git].auto_commit_interval` controls TUI-only local interval commits,
 `[git].auto_push` optionally pushes ahead commits in a background worker on the
-same interval, and `[git].backup_on_quit` requests an interactive backup before
+same interval, `[git].auto_pull` integrates the upstream at TUI startup, and
+`[git].backup_on_quit` requests an interactive backup before
 the TUI exits. All default to off, and an interval of `0` disables both
 automatic operations. Scheduling is derived from Git state; snip does not write
 an automatic-backup timestamp into `.snip/` or any managed file. Interval
