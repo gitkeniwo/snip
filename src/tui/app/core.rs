@@ -1,16 +1,14 @@
-use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, mpsc::Sender};
 use std::time::{Duration, Instant};
 
 use ratatui::widgets::ListState;
-use uuid::Uuid;
 
 use crate::config::{AppConfig, TuiThemeSetting};
 use crate::domain::{FolderFilter, Snippet};
 use crate::error::Result;
 use crate::filesystem::Library;
-use crate::search::{MemoryIndex, SearchIndex, SearchQuery};
-use crate::service::trash_entries;
+use crate::search::{MemoryIndex, SearchQuery};
+use crate::service::trash_count;
 
 use super::super::event::{AppEvent, GitTaskResult};
 use super::super::highlight::Highlighter;
@@ -153,7 +151,7 @@ impl App {
                 .filter_map(|slug| crate::tui::command::by_slug(slug))
                 .collect(),
         );
-        let trash_count = trash_entries(&app.library).map_or(0, |entries| entries.len());
+        let trash_count = trash_count(&app.library).unwrap_or(0);
         sidebar::rebuild(&mut app.sidebar, &app.catalog, trash_count);
         app.refresh_visible();
         app.refresh_git();
@@ -189,10 +187,7 @@ impl App {
 
     pub fn selected_snippet(&self) -> Option<&Snippet> {
         let id = self.selected_id?;
-        self.catalog
-            .snippets
-            .iter()
-            .find(|snippet| snippet.id == id)
+        self.catalog.get(id)
     }
 
     pub fn set_status(&mut self, text: impl Into<String>, level: StatusLevel) {
@@ -678,20 +673,12 @@ impl App {
     }
 
     pub fn refresh_visible(&mut self) {
-        let allowed = self
-            .catalog
-            .snippets
-            .iter()
-            .filter(|snippet| self.matches_filter(snippet))
-            .map(|snippet| snippet.id)
-            .collect::<HashSet<_>>();
-
-        let mut visible = if self.search.query.is_empty() {
+        let mut visible: Vec<VisibleRow> = if self.search.query.is_empty() {
             let mut snippets = self
                 .catalog
                 .snippets
                 .iter()
-                .filter(|snippet| allowed.contains(&snippet.id))
+                .filter(|snippet| self.matches_filter(snippet))
                 .collect::<Vec<_>>();
             let sort = self.sort;
             snippets.sort_by(|left, right| sort.compare(left, right));
@@ -704,32 +691,21 @@ impl App {
                 })
                 .collect()
         } else {
-            let mut best = HashMap::<Uuid, VisibleRow>::new();
-            // The sidebar folder filter is applied separately through `allowed`,
-            // so the query only carries the tag. Substring matching cannot fail,
-            // hence the query is always constructible here.
+            // The sidebar folder and published filters are applied via the
+            // predicate, so the query only carries the tag. Substring matching
+            // cannot fail, hence the query is always constructible here.
             let query = SearchQuery::new(&self.search.query, false)
                 .expect("substring queries never fail to build")
                 .tag(self.filter.tag.as_deref());
-            for result in self.index.search(&query) {
-                if !allowed.contains(&result.snippet_id) {
-                    continue;
-                }
-                best.entry(result.snippet_id).or_insert(VisibleRow {
-                    snippet_id: result.snippet_id,
-                    excerpt: Some(result.excerpt),
-                    score: result.score,
-                });
-            }
-            let mut rows = best.into_values().collect::<Vec<_>>();
-            rows.sort_by(|left, right| {
-                right.score.cmp(&left.score).then_with(|| {
-                    self.title_for(left.snippet_id)
-                        .to_lowercase()
-                        .cmp(&self.title_for(right.snippet_id).to_lowercase())
+            self.index
+                .search_best_per_snippet(&query, |snippet| self.matches_filter(snippet))
+                .into_iter()
+                .map(|(snippet_id, excerpt, score)| VisibleRow {
+                    snippet_id,
+                    excerpt: Some(excerpt),
+                    score,
                 })
-            });
-            rows
+                .collect()
         };
 
         let selection = self
@@ -752,7 +728,7 @@ impl App {
     }
 
     pub(super) fn rebuild_sidebar(&mut self) {
-        let trash_count = trash_entries(&self.library).map_or(0, |entries| entries.len());
+        let trash_count = trash_count(&self.library).unwrap_or(0);
         sidebar::rebuild(&mut self.sidebar, &self.catalog, trash_count);
         let viewport_rows = self.layout.sidebar.height.saturating_sub(2) as usize;
         let max_offset = self.sidebar.rows.len().saturating_sub(viewport_rows);
@@ -773,14 +749,6 @@ impl App {
             PreviewTarget::Readme if readme => PreviewTarget::Readme,
             PreviewTarget::Readme => PreviewTarget::Fragment(0),
         };
-    }
-
-    pub(super) fn title_for(&self, id: Uuid) -> &str {
-        self.catalog
-            .snippets
-            .iter()
-            .find(|snippet| snippet.id == id)
-            .map_or("", |snippet| snippet.title.as_str())
     }
 
     pub(super) fn matches_filter(&self, snippet: &Snippet) -> bool {
@@ -816,6 +784,8 @@ fn auto_error_transition(last: &mut Option<String>, next: String) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use uuid::Uuid;
+
     use super::*;
     use crate::config::AppConfig;
     use crate::domain::{Fingerprint, RemoteRecord, Snippet, SnippetManifest};
@@ -1240,6 +1210,63 @@ mod tests {
         assert!(
             !app.matches_filter(&root_unpublished),
             "the published check must run before the uncategorized early return"
+        );
+    }
+
+    #[test]
+    fn refresh_visible_search_applies_filters_and_snippet_field_priority() {
+        let temporary = tempfile::tempdir().unwrap();
+        let library = Library::init(&temporary.path().join("Search.sniplib"), None).unwrap();
+        let mut app = App::new(library, &AppConfig::default()).unwrap();
+
+        let mut exact_title = make_test_snippet("Code/Rust", false);
+        exact_title.manifest.title = "needle".to_owned();
+        let mut by_tag = make_test_snippet("Code/Rust", false);
+        by_tag.manifest.title = "Alpha".to_owned();
+        by_tag.manifest.tags = vec!["my-needle".to_owned()];
+        let mut by_content = make_test_snippet("Code/Shell", false);
+        by_content.manifest.title = "Beta".to_owned();
+        by_content.loaded_fragments.push(crate::domain::Fragment {
+            manifest: crate::domain::FragmentManifest {
+                id: Uuid::new_v4(),
+                title: "Main".to_owned(),
+                language: "bash".to_owned(),
+                file: "fragments/001.sh".to_owned(),
+                note: None,
+                source_language: None,
+                extra: toml::Table::new(),
+            },
+            content: "first\n  echo needle  \n".to_owned(),
+            note_content: None,
+            absolute_path: std::path::PathBuf::new(),
+        });
+        let mut outside_folder = make_test_snippet("Other", false);
+        outside_folder.manifest.title = "needle".to_owned();
+
+        let exact_id = exact_title.id;
+        let tag_id = by_tag.id;
+        let content_id = by_content.id;
+        replace_catalog(
+            &mut app,
+            vec![by_content, by_tag, exact_title, outside_folder],
+        );
+
+        app.filter.folder = Some("Code".to_owned());
+        app.search.query = "needle".to_owned();
+        app.refresh_visible();
+
+        let got: Vec<(Uuid, Option<&str>, u32)> = app
+            .visible
+            .iter()
+            .map(|row| (row.snippet_id, row.excerpt.as_deref(), row.score))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (exact_id, Some("needle"), 100),
+                (tag_id, Some("tag: my-needle"), 65),
+                (content_id, Some("echo needle"), 40),
+            ]
         );
     }
 }

@@ -68,6 +68,26 @@ pub fn delete_snippet(
     })
 }
 
+/// Counts valid-looking trash entry directories without parsing manifests or
+/// loading snippet packages.
+///
+/// Mirrors [`trash_entries`]'s directory filter (`is_dir()` containing both a
+/// `trash.toml` file and a `package/` directory).
+pub fn trash_count(library: &Library) -> Result<usize> {
+    let mut count = 0;
+    for entry in fs::read_dir(library.trash_dir())? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let path = entry.path();
+        if path.join("trash.toml").is_file() && path.join("package").is_dir() {
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
 pub fn trash_entries(library: &Library) -> Result<Vec<TrashEntry>> {
     let mut result = Vec::new();
     let mut entries =
@@ -199,5 +219,48 @@ fn resolve_trash_entry<'a>(entries: &'a [TrashEntry], selector: &str) -> Result<
             "ambiguous trash selector {selector:?}: {} matches",
             matches.len()
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::service::{CreateOptions, create_snippet};
+
+    #[test]
+    fn trash_count_matches_valid_entries_and_skips_incomplete_dirs_or_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::init(&dir.path().join("Lib.sniplib"), Some("Test")).unwrap();
+        assert_eq!(trash_count(&library).unwrap(), 0);
+
+        let first = create_snippet(
+            &library,
+            &CreateOptions {
+                title: "One".to_owned(),
+                content: "one\n".to_owned(),
+                ..CreateOptions::default()
+            },
+        )
+        .unwrap();
+        let second = create_snippet(
+            &library,
+            &CreateOptions {
+                title: "Two".to_owned(),
+                content: "two\n".to_owned(),
+                ..CreateOptions::default()
+            },
+        )
+        .unwrap();
+        delete_snippet(&library, &first.id.to_string(), None, false).unwrap();
+        delete_snippet(&library, &second.id.to_string(), None, false).unwrap();
+
+        // Noise that trash_entries also ignores: stray file, dir without package, dir without trash.toml
+        fs::write(library.trash_dir().join("stray.txt"), b"x").unwrap();
+        fs::create_dir_all(library.trash_dir().join("missing-package")).unwrap();
+        fs::write(library.trash_dir().join("missing-package/trash.toml"), b"").unwrap();
+        fs::create_dir_all(library.trash_dir().join("missing-meta/package")).unwrap();
+
+        assert_eq!(trash_count(&library).unwrap(), 2);
+        assert_eq!(trash_entries(&library).unwrap().len(), 2);
     }
 }

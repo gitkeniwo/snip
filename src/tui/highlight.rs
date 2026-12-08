@@ -17,13 +17,13 @@ use super::theme::TuiTheme;
 const PREVIEW_TAB_WIDTH: u16 = 4;
 
 pub struct Highlighter {
-    syntaxes: SyntaxSet,
+    syntaxes: &'static SyntaxSet,
     theme: Theme,
 }
 
 impl Highlighter {
     pub fn new(theme: &crate::theme::Theme) -> Result<Self> {
-        let syntaxes = two_face::syntax::extra_newlines();
+        let syntaxes = crate::render::shared_syntax_set();
         let theme = crate::theme::syntax::resolve(theme)?;
         Ok(Self { syntaxes, theme })
     }
@@ -38,12 +38,12 @@ impl Highlighter {
     /// recipe highlights identically either way — but the order costs nothing
     /// and keeps a tab-sensitive syntax from silently breaking later.
     pub fn fragment(&self, fragment: &Fragment) -> Result<Text<'static>> {
-        let syntax = find_syntax(&self.syntaxes, &fragment.language, &fragment.file);
+        let syntax = find_syntax(self.syntaxes, &fragment.language, &fragment.file);
         let mut highlighter = HighlightLines::new(syntax, &self.theme);
         let mut lines = Vec::new();
         for source in LinesWithEndings::from(&fragment.content) {
             let ranges = highlighter
-                .highlight_line(source, &self.syntaxes)
+                .highlight_line(source, self.syntaxes)
                 .map_err(|error| {
                     SnipError::validation(format!("cannot highlight {}: {error}", fragment.title))
                 })?;

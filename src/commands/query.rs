@@ -7,8 +7,8 @@ use snip::config::{AppConfig, PreviewRenderSetting};
 use snip::domain::{CatalogSnapshot, FolderFilter, Snippet, folder_label, timestamp_seconds};
 use snip::error::{Result, SnipError};
 use snip::render::{RenderMode, preview};
-use snip::search::{self, MemoryIndex, SearchIndex, SearchQuery};
-use snip::service::trash_entries;
+use snip::search::{MemoryIndex, SearchIndex, SearchQuery};
+use snip::service::trash_count;
 use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::Command as ProcessCommand;
@@ -32,7 +32,7 @@ pub fn command_info(library: &Library, output: OutputMode) -> Result<()> {
         "folders": catalog.folders.len(),
         "tags": catalog.tags.len(),
         "fragments": catalog.snippets.iter().map(|snippet| snippet.loaded_fragments.len()).sum::<usize>(),
-        "trash": trash_entries(library)?.len(),
+        "trash": trash_count(library)?,
     });
     if output == OutputMode::Human {
         for key in [
@@ -96,9 +96,8 @@ pub fn command_search(library: &Library, args: &SearchArgs, output: OutputMode) 
         .fields(&args.fields)
         .context_lines(args.context)
         .limit(if args.brief { None } else { args.limit });
-    let results = index.search(&query);
     if args.brief {
-        let brief = search::brief(results, index.catalog(), args.limit);
+        let brief = index.search_brief(&query, args.limit);
         match output {
             OutputMode::Human => {
                 for hit in &brief.results {
@@ -138,6 +137,7 @@ pub fn command_search(library: &Library, args: &SearchArgs, output: OutputMode) 
         }
         return Ok(());
     }
+    let results = index.search(&query);
     if output == OutputMode::Human {
         for result in results {
             let location = result

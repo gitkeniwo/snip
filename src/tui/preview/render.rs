@@ -28,9 +28,7 @@ const PREVIEW_MIN_CONTENT_ROWS: u16 = 3;
 
 pub fn draw_preview(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let catalog = Arc::clone(&app.catalog);
-    let snippet = app
-        .selected_id
-        .and_then(|id| catalog.snippets.iter().find(|snippet| snippet.id == id));
+    let snippet = app.selected_id.and_then(|id| catalog.get(id));
     let accent = app.theme.accent;
     draw_preview_of(frame, app, area, snippet, accent);
 }

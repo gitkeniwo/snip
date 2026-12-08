@@ -17,24 +17,41 @@ pub struct Payload {
 }
 
 pub fn build(snippet: &Snippet, description: &str, options: &PayloadOptions) -> Result<Payload> {
+    let files = collect_borrowed(snippet, options)?
+        .into_iter()
+        .map(|(filename, content)| (filename, content.to_owned()))
+        .collect();
+    Ok(Payload {
+        description: description.to_owned(),
+        files,
+    })
+}
+
+fn collect_borrowed<'a>(
+    snippet: &'a Snippet,
+    options: &PayloadOptions,
+) -> Result<BTreeMap<String, &'a str>> {
     let single = snippet.loaded_fragments.len() == 1;
     let mut files = BTreeMap::new();
     let mut empty = Vec::new();
     for fragment in &snippet.loaded_fragments {
         let base = gist_filename(&fragment.manifest, single);
-        collect(&mut files, &mut empty, &base, &fragment.content);
-        if options.include_notes
-            && let Some(filename) = fragment_note_filename(&base, &fragment.manifest)
+        let note_filename = options
+            .include_notes
+            .then(|| fragment_note_filename(&base, &fragment.manifest))
+            .flatten();
+        collect(&mut files, &mut empty, base, &fragment.content);
+        if let Some(filename) = note_filename
             && let Some(content) = &fragment.note_content
             && !content.trim().is_empty()
         {
-            files.insert(filename, content.clone());
+            files.insert(filename, content.as_str());
         }
     }
     if options.include_readme
         && let Some(content) = &snippet.readme
     {
-        collect(&mut files, &mut empty, "README.md", content);
+        collect(&mut files, &mut empty, "README.md".to_owned(), content);
     }
     if !empty.is_empty() {
         return Err(SnipError::validation(format!(
@@ -49,22 +66,19 @@ pub fn build(snippet: &Snippet, description: &str, options: &PayloadOptions) -> 
             snippet.title
         )));
     }
-    Ok(Payload {
-        description: description.to_owned(),
-        files,
-    })
+    Ok(files)
 }
 
-fn collect(
-    files: &mut BTreeMap<String, String>,
+fn collect<'a>(
+    files: &mut BTreeMap<String, &'a str>,
     empty: &mut Vec<String>,
-    filename: &str,
-    content: &str,
+    filename: String,
+    content: &'a str,
 ) {
     if content.trim().is_empty() {
-        empty.push(filename.to_owned());
+        empty.push(filename);
     } else {
-        files.insert(filename.to_owned(), content.to_owned());
+        files.insert(filename, content);
     }
 }
 
@@ -105,19 +119,33 @@ fn strip_index_prefix(value: &str) -> Option<&str> {
     }
 }
 
-pub fn digest(payload: &Payload) -> String {
+fn hash_payload<S: AsRef<str>>(files: &BTreeMap<String, S>, description: &str) -> String {
     let mut hasher = blake3::Hasher::new();
     hasher.update(&20u64.to_le_bytes());
     hasher.update(b"snip-gist-payload-v1");
-    for (filename, content) in &payload.files {
+    for (filename, content) in files {
+        let content = content.as_ref();
         hasher.update(&(filename.len() as u64).to_le_bytes());
         hasher.update(filename.as_bytes());
         hasher.update(&(content.len() as u64).to_le_bytes());
         hasher.update(content.as_bytes());
     }
-    hasher.update(&(payload.description.len() as u64).to_le_bytes());
-    hasher.update(payload.description.as_bytes());
+    hasher.update(&(description.len() as u64).to_le_bytes());
+    hasher.update(description.as_bytes());
     hasher.finalize().to_hex().to_string()
+}
+
+pub fn digest(payload: &Payload) -> String {
+    hash_payload(&payload.files, &payload.description)
+}
+
+pub fn digest_snippet(
+    snippet: &Snippet,
+    description: &str,
+    options: &PayloadOptions,
+) -> Result<String> {
+    let files = collect_borrowed(snippet, options)?;
+    Ok(hash_payload(&files, description))
 }
 
 #[cfg(test)]
@@ -346,6 +374,40 @@ mod tests {
                 files: two,
             })
         );
+    }
+
+    #[test]
+    fn digest_snippet_matches_digest_of_built_payload() {
+        let mut single = one_fragment(true);
+        single.readme = Some("# Readme\n".to_owned());
+        let mut multi = snippet(vec![
+            (
+                manifest_fragment(1, "setup.sh", true),
+                "brew install\n".to_owned(),
+                Some("Setup note\n".to_owned()),
+            ),
+            (
+                manifest_fragment(2, "teardown.sh", false),
+                "brew cleanup\n".to_owned(),
+                None,
+            ),
+        ]);
+        multi.readme = Some("# Multi\n".to_owned());
+
+        for candidate in [&one_fragment(false), &single, &two_fragments(), &multi] {
+            for include_notes in [false, true] {
+                for include_readme in [false, true] {
+                    let options = PayloadOptions {
+                        include_notes,
+                        include_readme,
+                    };
+                    let built = build(candidate, "Custom description", &options).unwrap();
+                    let streamed =
+                        digest_snippet(candidate, "Custom description", &options).unwrap();
+                    assert_eq!(streamed, digest(&built));
+                }
+            }
+        }
     }
 
     fn default_options() -> PayloadOptions {

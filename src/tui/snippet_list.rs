@@ -120,28 +120,20 @@ pub fn items(app: &App, width: u16) -> Vec<ListItem<'static>> {
         any_badge,
         app.density == TuiDensitySetting::Compact,
         app.visible.iter().filter_map(|row| {
-            app.catalog
-                .snippets
-                .iter()
-                .find(|snippet| snippet.id == row.snippet_id)
-                .map(|snippet| {
-                    (
-                        snippet_date_yymmdd(snippet).is_some(),
-                        snippet.locked,
-                        snippet.pinned,
-                    )
-                })
+            app.catalog.get(row.snippet_id).map(|snippet| {
+                (
+                    snippet_date_yymmdd(snippet).is_some(),
+                    snippet.locked,
+                    snippet.pinned,
+                )
+            })
         }),
     );
     app.visible
         .iter()
         .enumerate()
         .filter_map(|(index, row)| {
-            let snippet = app
-                .catalog
-                .snippets
-                .iter()
-                .find(|snippet| snippet.id == row.snippet_id)?;
+            let snippet = app.catalog.get(row.snippet_id)?;
             let date_str = snippet_date_yymmdd(snippet);
             if app.density == TuiDensitySetting::Compact {
                 let columns = row_columns(
