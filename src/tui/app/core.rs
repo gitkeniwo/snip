@@ -1,10 +1,12 @@
+use std::path::PathBuf;
 use std::sync::{Arc, mpsc::Sender};
 use std::time::{Duration, Instant};
 
 use ratatui::widgets::ListState;
+use uuid::Uuid;
 
 use crate::config::{AppConfig, TuiThemeSetting};
-use crate::domain::{FolderFilter, Snippet};
+use crate::domain::{CatalogSnapshot, FolderFilter, Snippet};
 use crate::error::Result;
 use crate::filesystem::Library;
 use crate::search::{MemoryIndex, SearchQuery};
@@ -18,6 +20,9 @@ use super::super::persist::SessionState;
 use super::super::preview::{PreviewCache, PreviewTarget, has_readme};
 use super::super::selection::PreviewSelection;
 use super::super::sidebar;
+use super::super::snippet_list::{
+    CachedSearchMatcher, VisibleListSummary, snippet_date_yymmdd_bytes,
+};
 use super::super::state::{
     Filter, Pane, SearchState, SidebarState, StatusLevel, StatusMessage, VisibleRow,
 };
@@ -56,6 +61,41 @@ impl App {
         keymap: crate::keys::Keymap,
         key_error_count: usize,
     ) -> Result<Self> {
+        Self::new_inner(
+            library,
+            config,
+            session_state,
+            keymap,
+            key_error_count,
+            true,
+        )
+    }
+
+    pub(crate) fn new_for_tui(
+        library: Library,
+        config: &AppConfig,
+        session_state: SessionState,
+        keymap: crate::keys::Keymap,
+        key_error_count: usize,
+    ) -> Result<Self> {
+        Self::new_inner(
+            library,
+            config,
+            session_state,
+            keymap,
+            key_error_count,
+            false,
+        )
+    }
+
+    fn new_inner(
+        library: Library,
+        config: &AppConfig,
+        session_state: SessionState,
+        keymap: crate::keys::Keymap,
+        key_error_count: usize,
+        probe_git_sync: bool,
+    ) -> Result<Self> {
         let SessionState {
             recent_commands,
             extra,
@@ -82,9 +122,15 @@ impl App {
         let simplified_ui = tui.simplified_ui;
         let copy_path_style = tui.copy_path_style;
         let icon_mode = IconMode::Ascii;
+        let git_config = config.git.clone().unwrap_or_default();
+        let git = if probe_git_sync {
+            GitState::probe(&library, &git_config)
+        } else {
+            GitState::pending(&git_config)
+        };
         let mut app = Self {
             config_path: crate::config::config_path()?,
-            git: GitState::probe(&library, &config.git.clone().unwrap_or_default()),
+            git,
             gist: GistState::default(),
             library,
             catalog,
@@ -94,7 +140,9 @@ impl App {
             sidebar: SidebarState::default(),
             filter: Filter::default(),
             search: SearchState::default(),
+            search_matcher: CachedSearchMatcher::default(),
             visible: Vec::new(),
+            visible_summary: VisibleListSummary::default(),
             list_state: ListState::default(),
             selected_id: None,
             preview_target: PreviewTarget::default(),
@@ -154,7 +202,9 @@ impl App {
         let trash_count = trash_count(&app.library).unwrap_or(0);
         sidebar::rebuild(&mut app.sidebar, &app.catalog, trash_count);
         app.refresh_visible();
-        app.refresh_git();
+        if probe_git_sync {
+            app.refresh_git();
+        }
         if !theme_warnings.is_empty() {
             app.set_status(theme_warnings.join("; "), StatusLevel::Error);
         }
@@ -238,23 +288,35 @@ impl App {
     }
 
     pub fn tick_status(&mut self) {
+        let _ = self.tick_status_changed();
+    }
+
+    pub(crate) fn tick_status_changed(&mut self) -> bool {
         if self.modal.is_none() && self.status.as_ref().is_some_and(StatusMessage::expired) {
             self.status = None;
+            true
+        } else {
+            false
         }
     }
 
     pub fn tick_theme(&mut self) -> Result<()> {
+        let _ = self.tick_theme_changed()?;
+        Ok(())
+    }
+
+    pub(crate) fn tick_theme_changed(&mut self) -> Result<bool> {
         // An explicit session override already occupies the environment slot in
-        // resolution. Re-probing the host every five seconds would only spawn a
-        // subprocess whose answer is discarded.
+        // resolution. Re-probing the host every five seconds would only do work
+        // whose answer is discarded.
         if self.theme_setting != TuiThemeSetting::Auto
             || self.appearance_override.is_some()
             || self.theme_preview.is_some()
         {
-            return Ok(());
+            return Ok(false);
         }
         if self.theme_checked_at.elapsed() < Duration::from_secs(5) {
-            return Ok(());
+            return Ok(false);
         }
         self.theme_checked_at = Instant::now();
         self.theme_config.theme = self.theme_setting;
@@ -278,7 +340,7 @@ impl App {
         )
     }
 
-    fn apply_resolved_theme(&mut self) -> Result<()> {
+    fn apply_resolved_theme(&mut self) -> Result<bool> {
         let (source, warnings) = self.resolve_theme();
         let theme = TuiTheme::from(&source).with_overrides(&self.theme_overrides);
         if source.name != self.theme_name || theme.appearance != self.theme.appearance {
@@ -292,8 +354,10 @@ impl App {
             if !warnings.is_empty() {
                 self.set_status(warnings.join("; "), StatusLevel::Error);
             }
+            Ok(true)
+        } else {
+            Ok(false)
         }
-        Ok(())
     }
 
     pub(super) fn cycle_appearance(&mut self) {
@@ -338,7 +402,7 @@ impl App {
         {
             return;
         }
-        self.refresh_git();
+        self.refresh_git_async_or_sync();
     }
 
     pub fn tick_auto_backup(&mut self) {
@@ -350,10 +414,12 @@ impl App {
             return;
         }
 
-        if self
-            .git
-            .auto_attempted_at
-            .is_none_or(|attempt| attempt.elapsed() >= Duration::from_secs(5))
+        if !self.git.auto_commit_in_flight
+            && !self.git.probe_in_flight
+            && self
+                .git
+                .auto_attempted_at
+                .is_none_or(|attempt| attempt.elapsed() >= Duration::from_secs(5))
             && let (Some(repo), Some(status)) = (self.git.repo.clone(), self.git.status.clone())
             && crate::git::should_auto_backup(
                 &status,
@@ -364,28 +430,61 @@ impl App {
         {
             let message = crate::git::backup_message(&status);
             self.git.auto_attempted_at = Some(Instant::now());
-            // A push does not hold the index lock. Let commits continue while a
-            // background push is in flight; a newer HEAD is pushed next time.
-            match crate::git::commit(&repo, &message) {
-                Ok(()) => {
-                    self.git.last_commit_error = None;
-                    // The push gate below must see the commit that just landed.
-                    self.refresh_git();
-                }
-                Err(error) if crate::git::is_library_lock_conflict(&error) => {}
-                Err(error) => {
-                    let message = error.to_string();
-                    if auto_error_transition(&mut self.git.last_commit_error, message.clone()) {
-                        self.set_status(
-                            format!("automatic commit failed: {message}"),
-                            StatusLevel::Error,
-                        );
+            if let Some(sender) = self.git.sender.clone() {
+                self.git.auto_commit_in_flight = true;
+                std::thread::spawn(move || {
+                    let started = Instant::now();
+                    let (outcome, status) = match crate::git::commit(&repo, &message) {
+                        Ok(()) => {
+                            let status =
+                                Some(crate::git::status(&repo).map_err(|error| error.to_string()));
+                            (Ok(()), status)
+                        }
+                        Err(error) if crate::git::is_library_lock_conflict(&error) => {
+                            (Ok(()), None)
+                        }
+                        Err(error) => (Err(error.to_string()), None),
+                    };
+                    let elapsed = started.elapsed();
+                    let _ = sender.send(AppEvent::GitAutoCommitted {
+                        outcome,
+                        status,
+                        elapsed,
+                    });
+                });
+            } else {
+                // A push does not hold the index lock. Let commits continue while a
+                // background push is in flight; a newer HEAD is pushed next time.
+                match crate::git::commit(&repo, &message) {
+                    Ok(()) => {
+                        self.git.last_commit_error = None;
+                        // The push gate below must see the commit that just landed.
+                        self.refresh_git();
+                    }
+                    Err(error) if crate::git::is_library_lock_conflict(&error) => {}
+                    Err(error) => {
+                        let message = error.to_string();
+                        if auto_error_transition(&mut self.git.last_commit_error, message.clone()) {
+                            self.set_status(
+                                format!("automatic commit failed: {message}"),
+                                StatusLevel::Error,
+                            );
+                        }
                     }
                 }
             }
         }
 
-        if self.git.auto_commit_interval == 0
+        self.maybe_spawn_auto_push();
+    }
+
+    fn maybe_spawn_auto_push(&mut self) {
+        if self.should_quit
+            || self.pending_quit
+            || self.modal.is_some()
+            || self.git.operation_queued
+            || self.git.auto_commit_in_flight
+            || self.git.auto_commit_interval == 0
             || !self.git.auto_push
             || self.git.push_attempted_at.is_some_and(|attempt| {
                 attempt.elapsed()
@@ -401,6 +500,97 @@ impl App {
         self.git.sender = Some(sender);
     }
 
+    pub(crate) fn spawn_git_probe(&mut self) {
+        if self.git.probe_in_flight {
+            return;
+        }
+        let Some(sender) = self.git.sender.clone() else {
+            return;
+        };
+        self.git.probe_in_flight = true;
+        let root = self.library.root().to_path_buf();
+        std::thread::spawn(move || {
+            let started = Instant::now();
+            let (repo, status) = match crate::git::probe(&root) {
+                Ok(repo) => {
+                    let status = if repo.git_dir.join("index.lock").exists() {
+                        None
+                    } else {
+                        Some(crate::git::status(&repo).map_err(|error| error.to_string()))
+                    };
+                    (Ok(repo), status)
+                }
+                Err(unavailable) => (Err(unavailable), None),
+            };
+            let elapsed = started.elapsed();
+            let _ = sender.send(AppEvent::GitProbed {
+                repo,
+                status,
+                elapsed,
+            });
+        });
+    }
+
+    pub(crate) fn handle_git_probed(
+        &mut self,
+        repo: std::result::Result<crate::git::Repo, crate::git::Unavailable>,
+        status: Option<std::result::Result<crate::git::Status, String>>,
+        elapsed: Duration,
+    ) {
+        self.git.probe_in_flight = false;
+        match repo {
+            Ok(repo) => {
+                self.git.repo = Some(repo);
+                self.git.unavailable = None;
+                if let Some(status_result) = status {
+                    self.apply_git_status_result(status_result, elapsed);
+                }
+                self.spawn_auto_pull();
+            }
+            Err(unavailable) => {
+                self.git.repo = None;
+                self.git.unavailable = Some(unavailable);
+                self.git.status = None;
+                self.git.error = None;
+            }
+        }
+    }
+
+    pub(crate) fn handle_git_status_refreshed(
+        &mut self,
+        outcome: std::result::Result<crate::git::Status, String>,
+        elapsed: Duration,
+    ) {
+        self.git.status_in_flight = false;
+        self.apply_git_status_result(outcome, elapsed);
+    }
+
+    pub(crate) fn handle_git_auto_committed(
+        &mut self,
+        outcome: std::result::Result<(), String>,
+        status: Option<std::result::Result<crate::git::Status, String>>,
+        elapsed: Duration,
+    ) {
+        self.git.auto_commit_in_flight = false;
+        match outcome {
+            Ok(()) => {
+                if let Some(status_result) = status {
+                    self.git.last_commit_error = None;
+                    self.apply_git_status_result(status_result, elapsed);
+                    self.maybe_spawn_auto_push();
+                }
+            }
+            Err(message) => {
+                if auto_error_transition(&mut self.git.last_commit_error, message.clone()) {
+                    self.set_status(
+                        format!("automatic commit failed: {message}"),
+                        StatusLevel::Error,
+                    );
+                }
+            }
+        }
+    }
+
     fn spawn_auto_push(&mut self) {
         let (Some(repo), Some(sender)) = (self.git.repo.clone(), self.git.sender.clone()) else {
             return;
@@ -410,6 +600,7 @@ impl App {
         };
         if self.git.push_in_flight
             || self.git.pull_in_flight
+            || self.git.auto_commit_in_flight
             || !crate::git::should_auto_push(
                 status,
                 self.git.auto_push,
@@ -620,18 +811,55 @@ impl App {
             return;
         }
         let started = Instant::now();
-        match crate::git::status(repo) {
+        let outcome = crate::git::status(repo).map_err(|error| error.to_string());
+        let elapsed = started.elapsed();
+        self.apply_git_status_result(outcome, elapsed);
+    }
+
+    pub fn refresh_git_async_or_sync(&mut self) {
+        if self.git.sender.is_some() {
+            self.spawn_git_status_refresh();
+        } else {
+            self.refresh_git();
+        }
+    }
+
+    pub(crate) fn spawn_git_status_refresh(&mut self) {
+        if self.git.status_in_flight || self.git.probe_in_flight {
+            return;
+        }
+        let (Some(repo), Some(sender)) = (self.git.repo.clone(), self.git.sender.clone()) else {
+            return;
+        };
+        if repo.git_dir.join("index.lock").exists() {
+            return;
+        }
+        self.git.status_in_flight = true;
+        std::thread::spawn(move || {
+            let started = Instant::now();
+            let outcome = crate::git::status(&repo).map_err(|error| error.to_string());
+            let elapsed = started.elapsed();
+            let _ = sender.send(AppEvent::GitStatusRefreshed { outcome, elapsed });
+        });
+    }
+
+    fn apply_git_status_result(
+        &mut self,
+        outcome: std::result::Result<crate::git::Status, String>,
+        elapsed: Duration,
+    ) {
+        match outcome {
             Ok(status) => {
                 self.git.status = Some(status);
                 self.git.error = None;
             }
             Err(error) => {
                 // Checkouts can expose a transient state. Keep the last good badge.
-                self.git.error = Some(error.to_string());
+                self.git.error = Some(error);
             }
         }
         self.git.checked_at = Instant::now();
-        self.git.interval = if started.elapsed() > Duration::from_millis(250) {
+        self.git.interval = if elapsed > Duration::from_millis(250) {
             Duration::from_secs(30)
         } else {
             Duration::from_secs(5)
@@ -661,8 +889,104 @@ impl App {
             self.trash.reload(&self.library)?;
             self.sync_trash_preview();
         }
-        self.refresh_git();
+        self.refresh_git_async_or_sync();
         Ok(())
+    }
+
+    fn mutate_catalog(&mut self, mutate: impl FnOnce(&mut CatalogSnapshot)) {
+        let placeholder = Arc::new(CatalogSnapshot::new(
+            self.catalog.library.clone(),
+            PathBuf::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        ));
+        // Drop `self.index`'s reference to `self.catalog` before `Arc::make_mut`
+        // so strong_count == 1 and `CatalogSnapshot` mutates in place without cloning.
+        self.index = MemoryIndex::new(placeholder);
+        let catalog = Arc::make_mut(&mut self.catalog);
+        mutate(catalog);
+        catalog.invalidate_index();
+        self.index = MemoryIndex::new(Arc::clone(&self.catalog));
+    }
+
+    pub(crate) fn apply_snippet_update(&mut self, updated: Snippet) {
+        let updated_id = updated.id;
+        let badge = crate::tui::gist_panel::compute(&updated);
+
+        self.mutate_catalog(|catalog| {
+            let existing_pos = catalog
+                .snippets
+                .iter()
+                .position(|snippet| snippet.id == updated_id);
+            let (needs_resort, folder_changed, tags_changed) = match existing_pos {
+                Some(pos) => {
+                    let existing = &catalog.snippets[pos];
+                    (
+                        existing.folder != updated.folder || existing.title != updated.title,
+                        existing.folder != updated.folder,
+                        existing.tags != updated.tags,
+                    )
+                }
+                None => (true, true, !updated.tags.is_empty()),
+            };
+
+            if folder_changed {
+                ensure_folder_ancestors(&mut catalog.folders, &updated.folder);
+            }
+            if tags_changed {
+                merge_tags(&mut catalog.tags, &updated.tags);
+            }
+
+            if let Some(pos) = existing_pos {
+                if needs_resort {
+                    catalog.snippets.remove(pos);
+                    let insert_at = catalog.snippets.partition_point(|candidate| {
+                        cmp_snippet_scan_order(candidate, &updated).is_lt()
+                    });
+                    catalog.snippets.insert(insert_at, updated);
+                } else {
+                    catalog.snippets[pos] = updated;
+                }
+            } else {
+                let insert_at = catalog.snippets.partition_point(|candidate| {
+                    cmp_snippet_scan_order(candidate, &updated).is_lt()
+                });
+                catalog.snippets.insert(insert_at, updated);
+            }
+        });
+
+        match badge {
+            Some(badge) => {
+                self.gist_badges.insert(updated_id, badge);
+            }
+            None => {
+                self.gist_badges.remove(&updated_id);
+            }
+        }
+        self.rebuild_sidebar();
+        self.refresh_visible();
+        self.refresh_git_async_or_sync();
+    }
+
+    pub(crate) fn apply_snippet_delete(&mut self, deleted_id: Uuid) {
+        self.mutate_catalog(|catalog| {
+            if let Some(pos) = catalog
+                .snippets
+                .iter()
+                .position(|snippet| snippet.id == deleted_id)
+            {
+                catalog.snippets.remove(pos);
+            }
+        });
+        self.gist_badges.remove(&deleted_id);
+        self.rebuild_sidebar();
+        self.refresh_visible();
+        if self.trash.open {
+            let _ = self.trash.reload(&self.library);
+            self.sync_trash_preview();
+        }
+        self.refresh_git_async_or_sync();
     }
 
     pub(super) fn rescan_now(&mut self) {
@@ -673,6 +997,10 @@ impl App {
     }
 
     pub fn refresh_visible(&mut self) {
+        self.search_matcher.sync(&self.search.query);
+        let has_any_badges = !self.gist_badges.is_empty();
+        let mut summary = VisibleListSummary::default();
+
         let mut visible: Vec<VisibleRow> = if self.search.query.is_empty() {
             let mut snippets = self
                 .catalog
@@ -684,10 +1012,18 @@ impl App {
             snippets.sort_by(|left, right| sort.compare(left, right));
             snippets
                 .into_iter()
-                .map(|snippet| VisibleRow {
-                    snippet_id: snippet.id,
-                    excerpt: None,
-                    score: 0,
+                .map(|snippet| {
+                    summary.record(
+                        has_any_badges && self.gist_badges.contains_key(&snippet.id),
+                        snippet_date_yymmdd_bytes(snippet).is_some(),
+                        snippet.locked,
+                        snippet.pinned,
+                    );
+                    VisibleRow {
+                        snippet_id: snippet.id,
+                        excerpt: None,
+                        score: 0,
+                    }
                 })
                 .collect()
         } else {
@@ -697,13 +1033,24 @@ impl App {
             let query = SearchQuery::new(&self.search.query, false)
                 .expect("substring queries never fail to build")
                 .tag(self.filter.tag.as_deref());
-            self.index
-                .search_best_per_snippet(&query, |snippet| self.matches_filter(snippet))
-                .into_iter()
-                .map(|(snippet_id, excerpt, score)| VisibleRow {
-                    snippet_id,
-                    excerpt: Some(excerpt),
-                    score,
+            let hits = self
+                .index
+                .search_best_per_snippet(&query, |snippet| self.matches_filter(snippet));
+            hits.into_iter()
+                .map(|(snippet_id, excerpt, score)| {
+                    if let Some(snippet) = self.catalog.get(snippet_id) {
+                        summary.record(
+                            has_any_badges && self.gist_badges.contains_key(&snippet_id),
+                            snippet_date_yymmdd_bytes(snippet).is_some(),
+                            snippet.locked,
+                            snippet.pinned,
+                        );
+                    }
+                    VisibleRow {
+                        snippet_id,
+                        excerpt: Some(excerpt),
+                        score,
+                    }
                 })
                 .collect()
         };
@@ -722,8 +1069,8 @@ impl App {
         self.selected_id = selection.map(|index| visible[index].snippet_id);
         self.visible.clear();
         self.visible.append(&mut visible);
+        self.visible_summary = summary;
         self.clamp_fragment();
-        self.preview.invalidate();
         self.preview_scroll = 0;
     }
 
@@ -770,6 +1117,40 @@ impl App {
                 .any(|candidate| candidate.eq_ignore_ascii_case(tag))
         });
         folder_matches && tag_matches
+    }
+}
+
+fn cmp_snippet_scan_order(left: &Snippet, right: &Snippet) -> std::cmp::Ordering {
+    crate::sort::cmp_ignore_case(&left.folder, &right.folder)
+        .then_with(|| crate::sort::cmp_ignore_case(&left.title, &right.title))
+        .then_with(|| left.id.cmp(&right.id))
+}
+
+fn ensure_folder_ancestors(folders: &mut Vec<String>, folder: &str) {
+    if folder.is_empty() {
+        return;
+    }
+    let mut prefix_end = 0;
+    while let Some(rel) = folder[prefix_end..].find('/') {
+        prefix_end += rel;
+        let ancestor = &folder[..prefix_end];
+        if let Err(index) = folders.binary_search_by(|candidate| candidate.as_str().cmp(ancestor)) {
+            folders.insert(index, ancestor.to_owned());
+        }
+        prefix_end += 1;
+    }
+    if let Err(index) = folders.binary_search_by(|candidate| candidate.as_str().cmp(folder)) {
+        folders.insert(index, folder.to_owned());
+    }
+}
+
+fn merge_tags(catalog_tags: &mut Vec<String>, new_tags: &[String]) {
+    for tag in new_tags {
+        if let Err(index) =
+            catalog_tags.binary_search_by(|existing| crate::sort::cmp_ignore_case(existing, tag))
+        {
+            catalog_tags.insert(index, tag.clone());
+        }
     }
 }
 
@@ -1267,6 +1648,480 @@ mod tests {
                 (tag_id, Some("tag: my-needle"), 65),
                 (content_id, Some("echo needle"), 40),
             ]
+        );
+    }
+
+    #[test]
+    fn apply_snippet_update_preserves_scan_order_folders_tags_gist_badges_and_visible() {
+        use crate::search::SearchIndex;
+        use crate::service::{CreateOptions, EditOptions, create_snippet, edit_snippet};
+        use crate::tui::gist_panel::GistBadge;
+        use crate::tui::state::SidebarItem;
+
+        let temporary = tempfile::tempdir().unwrap();
+        let library = Library::init(&temporary.path().join("Incremental.sniplib"), None).unwrap();
+        let s1 = create_snippet(
+            &library,
+            &CreateOptions {
+                title: "Beta".to_owned(),
+                folder: Some("Code/Rust".to_owned()),
+                tags: vec!["dev".to_owned()],
+                language: "rust".to_owned(),
+                content: "fn beta() {}\n".to_owned(),
+                ..CreateOptions::default()
+            },
+        )
+        .unwrap();
+        let s2 = create_snippet(
+            &library,
+            &CreateOptions {
+                title: "Alpha".to_owned(),
+                folder: Some("Code/Rust".to_owned()),
+                tags: vec!["ops".to_owned()],
+                language: "rust".to_owned(),
+                content: "fn first() {}\n".to_owned(),
+                ..CreateOptions::default()
+            },
+        )
+        .unwrap();
+        let s3 = create_snippet(
+            &library,
+            &CreateOptions {
+                title: "Übersicht".to_owned(),
+                folder: Some("Code/Shell".to_owned()),
+                tags: Vec::new(),
+                language: "bash".to_owned(),
+                content: "echo hi\n".to_owned(),
+                ..CreateOptions::default()
+            },
+        )
+        .unwrap();
+
+        // Attach a synced gist remote to s1 on disk so initial scan computes Synced badge.
+        let payload = crate::gist::payload::build(
+            &s1,
+            &s1.title,
+            &crate::gist::PayloadOptions {
+                include_notes: false,
+                include_readme: true,
+            },
+        )
+        .unwrap();
+        let digest = crate::gist::payload::digest(&payload);
+        let manifest_path = s1.package_path.join("snippet.toml");
+        let mut manifest: toml::Value =
+            toml::from_str(&std::fs::read_to_string(&manifest_path).unwrap()).unwrap();
+        let record = RemoteRecord {
+            kind: "gist".to_owned(),
+            host: "github.com".to_owned(),
+            id: "5b0e0062eb8e9654adad7bb1d81cc75f".to_owned(),
+            url: "https://gist.github.com/octocat/5b0e0062eb8e9654adad7bb1d81cc75f".to_owned(),
+            public: false,
+            description: Some(s1.title.clone()),
+            files: payload.files.keys().cloned().collect(),
+            include_notes: false,
+            include_readme: true,
+            pushed_at: Some("2026-08-01T10:00:00Z".to_owned()),
+            pushed_digest: Some(digest),
+            extra: toml::Table::new(),
+        };
+        manifest.as_table_mut().unwrap().insert(
+            "remotes".to_owned(),
+            toml::Value::Array(vec![toml::Value::try_from(&record).unwrap()]),
+        );
+        std::fs::write(&manifest_path, toml::to_string(&manifest).unwrap()).unwrap();
+
+        let mut app = App::new(library.clone(), &AppConfig::default()).unwrap();
+        assert_eq!(app.gist_badges.get(&s1.id), Some(&GistBadge::Synced));
+        let initial_catalog_ptr = Arc::as_ptr(&app.catalog);
+
+        // 1. Pin toggle (no folder/title/tag change) mutates catalog in place without cloning.
+        let (pinned_s1, _) = edit_snippet(
+            &library,
+            &s1.id.to_string(),
+            &EditOptions {
+                pinned: Some(true),
+                ..EditOptions::default()
+            },
+        )
+        .unwrap();
+        app.apply_snippet_update(pinned_s1);
+        assert_eq!(
+            Arc::as_ptr(&app.catalog),
+            initial_catalog_ptr,
+            "CatalogSnapshot must be mutated in place via Arc::make_mut"
+        );
+        assert!(Arc::ptr_eq(&app.catalog, app.index.catalog_arc()));
+        assert!(app.catalog.get(s1.id).unwrap().pinned);
+        assert_eq!(app.visible[0].snippet_id, s1.id);
+
+        // 2. Rename s2 title and verify scan order + MemoryIndex search reflect the new title.
+        let (renamed_s2, _) = edit_snippet(
+            &library,
+            &s2.id.to_string(),
+            &EditOptions {
+                title: Some("Zebra".to_owned()),
+                ..EditOptions::default()
+            },
+        )
+        .unwrap();
+        app.apply_snippet_update(renamed_s2);
+        let expected_after_rename: Vec<_> = library
+            .scan()
+            .unwrap()
+            .snippets
+            .into_iter()
+            .map(|snippet| snippet.id)
+            .collect();
+        let actual_after_rename: Vec<_> = app
+            .catalog
+            .snippets
+            .iter()
+            .map(|snippet| snippet.id)
+            .collect();
+        assert_eq!(actual_after_rename, expected_after_rename);
+        assert!(
+            app.index
+                .search(&SearchQuery::new("Zebra", false).unwrap())
+                .iter()
+                .any(|hit| hit.snippet_id == s2.id)
+        );
+        assert!(
+            !app.index
+                .search(&SearchQuery::new("Alpha", false).unwrap())
+                .iter()
+                .any(|hit| hit.snippet_id == s2.id)
+        );
+
+        // 3. Move s3 to a nested new folder and update tags with case-insensitive dedup.
+        let (moved_s3, _) = edit_snippet(
+            &library,
+            &s3.id.to_string(),
+            &EditOptions {
+                folder: Some("Work/Deep/Sub".to_owned()),
+                tags: Some(vec!["OPS".to_owned(), "zeta".to_owned()]),
+                ..EditOptions::default()
+            },
+        )
+        .unwrap();
+        app.apply_snippet_update(moved_s3);
+        let scanned = library.scan().unwrap();
+        let expected_ids: Vec<_> = scanned.snippets.iter().map(|s| s.id).collect();
+        let actual_ids: Vec<_> = app.catalog.snippets.iter().map(|s| s.id).collect();
+        assert_eq!(actual_ids, expected_ids);
+        assert_eq!(app.catalog.folders, scanned.folders);
+        assert_eq!(app.catalog.tags, scanned.tags);
+        assert!(
+            app.sidebar
+                .rows
+                .iter()
+                .any(|row| row.item == SidebarItem::Folder("Work".to_owned())
+                    && row.count == 1
+                    && row.has_children)
+        );
+        app.sidebar.expanded.insert("Work".to_owned());
+        app.sidebar.expanded.insert("Work/Deep".to_owned());
+        app.rebuild_sidebar();
+        assert!(app.sidebar.rows.iter().any(|row| row.item
+            == SidebarItem::Folder("Work/Deep/Sub".to_owned())
+            && row.count == 1));
+        assert!(
+            app.sidebar
+                .rows
+                .iter()
+                .any(|row| row.item == SidebarItem::Tag("zeta".to_owned()) && row.count == 1)
+        );
+
+        // 4. Content edit updates the single snippet's gist badge from Synced to Modified.
+        let (edited_s1, _) = edit_snippet(
+            &library,
+            &s1.id.to_string(),
+            &EditOptions {
+                content: Some("fn beta() { 1 }\n".to_owned()),
+                ..EditOptions::default()
+            },
+        )
+        .unwrap();
+        app.apply_snippet_update(edited_s1);
+        assert_eq!(app.gist_badges.get(&s1.id), Some(&GistBadge::Modified));
+    }
+
+    #[test]
+    fn apply_snippet_delete_removes_snippet_and_updates_sidebar_and_visible() {
+        use crate::service::{CreateOptions, create_snippet, delete_snippet};
+        use crate::tui::gist_panel::GistBadge;
+        use crate::tui::state::SidebarItem;
+
+        let temporary = tempfile::tempdir().unwrap();
+        let library = Library::init(&temporary.path().join("Delete.sniplib"), None).unwrap();
+        let s1 = create_snippet(
+            &library,
+            &CreateOptions {
+                title: "First".to_owned(),
+                folder: Some("Code/Rust".to_owned()),
+                language: "rust".to_owned(),
+                content: "fn one() {}\n".to_owned(),
+                ..CreateOptions::default()
+            },
+        )
+        .unwrap();
+        let s2 = create_snippet(
+            &library,
+            &CreateOptions {
+                title: "Second".to_owned(),
+                folder: Some("Code/Shell".to_owned()),
+                language: "bash".to_owned(),
+                content: "echo two\n".to_owned(),
+                ..CreateOptions::default()
+            },
+        )
+        .unwrap();
+
+        let mut app = App::new(library.clone(), &AppConfig::default()).unwrap();
+        app.gist_badges.insert(s1.id, GistBadge::Synced);
+
+        delete_snippet(&library, &s1.id.to_string(), None, false).unwrap();
+        app.apply_snippet_delete(s1.id);
+
+        assert!(app.catalog.get(s1.id).is_none());
+        assert!(app.catalog.get(s2.id).is_some());
+        assert!(!app.gist_badges.contains_key(&s1.id));
+        assert!(!app.visible.iter().any(|row| row.snippet_id == s1.id));
+        assert!(app.visible.iter().any(|row| row.snippet_id == s2.id));
+        assert!(Arc::ptr_eq(&app.catalog, app.index.catalog_arc()));
+        assert_eq!(app.catalog.folders, library.scan().unwrap().folders);
+        let all_row = app
+            .sidebar
+            .rows
+            .iter()
+            .find(|row| row.item == SidebarItem::All)
+            .unwrap();
+        assert_eq!(all_row.count, 1);
+        let trash_row = app
+            .sidebar
+            .rows
+            .iter()
+            .find(|row| row.item == SidebarItem::Trash)
+            .unwrap();
+        assert_eq!(trash_row.count, 1);
+    }
+
+    #[test]
+    fn tick_status_changed_returns_true_only_when_status_actually_expires() {
+        let temporary = tempfile::tempdir().unwrap();
+        let library = Library::init(&temporary.path().join("Status.sniplib"), None).unwrap();
+        let mut app = App::new(library, &AppConfig::default()).unwrap();
+
+        assert!(!app.tick_status_changed());
+
+        app.set_status("working", StatusLevel::Info);
+        assert!(!app.tick_status_changed());
+        assert!(app.status.is_some());
+
+        app.status.as_mut().unwrap().expire_now();
+        app.modal = Some(crate::tui::modal::Modal::Input(
+            crate::tui::modal::InputModal::new(
+                "Busy",
+                "",
+                crate::tui::modal::ModalAction::GitCommit,
+            ),
+        ));
+        assert!(!app.tick_status_changed());
+        assert!(app.status.is_some());
+
+        app.modal = None;
+        assert!(app.tick_status_changed());
+        assert!(app.status.is_none());
+        assert!(!app.tick_status_changed());
+    }
+
+    #[test]
+    fn tick_theme_changed_returns_true_only_when_theme_actually_changes() {
+        let temporary = tempfile::tempdir().unwrap();
+        let library = Library::init(&temporary.path().join("ThemeTick.sniplib"), None).unwrap();
+        let mut app = App::new(library, &AppConfig::default()).unwrap();
+        app.theme_setting = TuiThemeSetting::Auto;
+        app.theme_env = Some("light".to_owned());
+        app.theme_checked_at = Instant::now() - Duration::from_secs(10);
+        // Align current theme to light-default first.
+        let _ = app.tick_theme_changed().unwrap();
+        assert_eq!(app.theme.appearance, Appearance::Light);
+
+        app.theme_checked_at = Instant::now() - Duration::from_secs(10);
+        assert!(!app.tick_theme_changed().unwrap());
+
+        app.theme_env = Some("dark".to_owned());
+        app.theme_checked_at = Instant::now() - Duration::from_secs(10);
+        assert!(app.tick_theme_changed().unwrap());
+        assert_eq!(app.theme.appearance, Appearance::Dark);
+        assert!(!app.tick_theme_changed().unwrap());
+    }
+
+    #[test]
+    fn git_probed_status_refreshed_and_auto_committed_update_git_state() {
+        use std::process::Command;
+        use std::sync::mpsc;
+
+        // Part A: Non-repository probe via App::new_for_tui + spawn_git_probe.
+        let temporary = tempfile::tempdir().unwrap();
+        let non_repo_lib = Library::init(&temporary.path().join("NoGit.sniplib"), None).unwrap();
+        let mut app = App::new_for_tui(
+            non_repo_lib,
+            &AppConfig::default(),
+            SessionState::default(),
+            crate::keys::Keymap::defaults(),
+            0,
+        )
+        .unwrap();
+        assert!(app.git.repo.is_none());
+        assert!(app.git.status.is_none());
+        assert!(app.git.unavailable.is_none());
+
+        let (sender, receiver) = mpsc::channel();
+        app.set_git_sender(sender);
+        app.spawn_git_probe();
+        assert!(app.git.probe_in_flight);
+        let AppEvent::GitProbed {
+            repo,
+            status,
+            elapsed,
+        } = receiver.recv_timeout(Duration::from_secs(5)).unwrap()
+        else {
+            panic!("expected GitProbed");
+        };
+        app.handle_git_probed(repo, status, elapsed);
+        assert!(!app.git.probe_in_flight);
+        assert!(app.git.repo.is_none());
+        assert!(matches!(
+            app.git.unavailable,
+            Some(crate::git::Unavailable::NotARepository)
+        ));
+
+        // Part B: Real repository async probe, status refresh, and auto-commit.
+        if !Command::new("git")
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| output.status.success())
+        {
+            return;
+        }
+        let repo_root = temporary.path().join("WithGit.sniplib");
+        let library = Library::init(&repo_root, Some("WithGit")).unwrap();
+        crate::git::init(&repo_root).unwrap();
+        for (key, value) in [
+            ("user.name", "snip CI"),
+            ("user.email", "ci@example.invalid"),
+        ] {
+            assert!(
+                Command::new("git")
+                    .args(["-C", repo_root.to_str().unwrap(), "config", key, value])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        let git_repo = crate::git::probe(&repo_root).unwrap();
+        crate::git::commit(&git_repo, "initial").unwrap();
+
+        let config = AppConfig {
+            git: Some(crate::config::GitConfig {
+                auto_commit_interval: 1,
+                backup_on_quit: true,
+                ..crate::config::GitConfig::default()
+            }),
+            ..AppConfig::default()
+        };
+        let mut app = App::new_for_tui(
+            library,
+            &config,
+            SessionState::default(),
+            crate::keys::Keymap::defaults(),
+            0,
+        )
+        .unwrap();
+        assert!(app.git.repo.is_none());
+        assert!(app.git.status.is_none());
+
+        let (sender, receiver) = mpsc::channel();
+        app.set_git_sender(sender);
+        app.spawn_git_probe();
+        assert!(app.has_blocking_background_task());
+        let AppEvent::GitProbed {
+            repo,
+            status,
+            elapsed,
+        } = receiver.recv_timeout(Duration::from_secs(5)).unwrap()
+        else {
+            panic!("expected GitProbed");
+        };
+        app.handle_git_probed(repo, status, elapsed);
+        assert!(!app.git.probe_in_flight);
+        assert!(app.git.repo.is_some());
+        assert_eq!(app.git.status.as_ref().unwrap().dirty_count(), 0);
+
+        // Dirty the repo and trigger async tick_git().
+        let tags_path = repo_root.join("tags.toml");
+        let mut tags = std::fs::read_to_string(&tags_path).unwrap();
+        tags.push_str("\n# dirty\n");
+        std::fs::write(&tags_path, tags).unwrap();
+        app.git.checked_at = Instant::now() - Duration::from_secs(10);
+        app.tick_git();
+        assert!(app.git.status_in_flight);
+        let AppEvent::GitStatusRefreshed { outcome, elapsed } =
+            receiver.recv_timeout(Duration::from_secs(5)).unwrap()
+        else {
+            panic!("expected GitStatusRefreshed");
+        };
+        app.handle_git_status_refreshed(outcome, elapsed);
+        assert!(!app.git.status_in_flight);
+        assert_eq!(app.git.status.as_ref().unwrap().dirty_count(), 1);
+
+        // Adaptive interval slows down to 30s when status took > 250ms.
+        let synthetic_status = app.git.status.clone().unwrap();
+        app.handle_git_status_refreshed(Ok(synthetic_status), Duration::from_millis(300));
+        assert_eq!(app.git.interval, Duration::from_secs(30));
+
+        // Trigger async auto-commit via tick_auto_backup().
+        app.git
+            .status
+            .as_mut()
+            .unwrap()
+            .last_commit
+            .as_mut()
+            .unwrap()
+            .timestamp -= 120;
+        app.tick_auto_backup();
+        assert!(app.git.auto_commit_in_flight);
+        assert!(app.has_blocking_background_task());
+        let AppEvent::GitAutoCommitted {
+            outcome,
+            status,
+            elapsed,
+        } = receiver.recv_timeout(Duration::from_secs(5)).unwrap()
+        else {
+            panic!("expected GitAutoCommitted");
+        };
+        app.handle_git_auto_committed(outcome, status, elapsed);
+        assert!(!app.git.auto_commit_in_flight);
+        assert!(!app.has_blocking_background_task());
+        assert!(app.git.last_commit_error.is_none());
+        assert_eq!(app.git.status.as_ref().unwrap().dirty_count(), 0);
+
+        // Lock-conflict silent retry (`Ok(())` + `status: None`) keeps error state untouched.
+        app.handle_git_auto_committed(Ok(()), None, Duration::from_millis(5));
+        assert!(app.git.last_commit_error.is_none());
+        assert!(app.status.is_none());
+
+        // Real error records `last_commit_error` and surfaces a toast.
+        app.handle_git_auto_committed(
+            Err("commit failed".to_owned()),
+            None,
+            Duration::from_millis(5),
+        );
+        assert_eq!(app.git.last_commit_error.as_deref(), Some("commit failed"));
+        assert_eq!(
+            app.status.as_ref().map(|status| status.text.as_str()),
+            Some("automatic commit failed: commit failed")
         );
     }
 }

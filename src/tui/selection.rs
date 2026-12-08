@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 use uuid::Uuid;
@@ -28,20 +30,24 @@ pub struct SelectionPoint {
 #[derive(Clone, Debug, Default)]
 pub struct PreviewSelection {
     key: Option<SelectionKey>,
-    rows: Vec<SelectionRow>,
+    rows: Arc<[SelectionRow]>,
     anchor: Option<SelectionPoint>,
     head: Option<SelectionPoint>,
     dragging: bool,
 }
 
 impl PreviewSelection {
-    pub fn prepare(&mut self, key: SelectionKey, rows: Vec<SelectionRow>) {
+    pub fn prepare(&mut self, key: SelectionKey, rows: impl Into<Arc<[SelectionRow]>>) {
         if self.key.as_ref() != Some(&key) {
             self.clear();
             self.key = Some(key);
         }
-        self.rows = rows;
+        self.rows = rows.into();
         self.clamp_points();
+    }
+
+    pub fn shares_rows(&self, rows: &Arc<[SelectionRow]>) -> bool {
+        Arc::ptr_eq(&self.rows, rows)
     }
 
     pub fn reclamp(&mut self) {
@@ -184,6 +190,9 @@ impl SelectionRow {
 }
 
 pub fn text_width(value: &str) -> u16 {
+    if value.bytes().all(|b| (0x20..=0x7E).contains(&b)) {
+        return value.len().min(u16::MAX as usize) as u16;
+    }
     value
         .graphemes(true)
         .map(cluster_width)
@@ -231,7 +240,9 @@ mod tests {
     #[test]
     fn text_width_matches_ratatui_line_width_for_grapheme_corpus() {
         for value in [
+            "",
             "ASCII",
+            "hello, world! 1234567890 ~!@#$%^&*()",
             "中文",
             "👨\u{200d}💻",
             "👍🏽",

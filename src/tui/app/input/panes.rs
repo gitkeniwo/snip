@@ -124,14 +124,12 @@ impl App {
             false,
         );
         match result {
-            Ok(_) => match self.rescan() {
-                Ok(()) => {
-                    self.preview_target = PreviewTarget::Fragment(grab.current);
-                    self.fragment_grab = None;
-                    self.set_status("fragment moved", StatusLevel::Info);
-                }
-                Err(error) => self.set_status(error.to_string(), StatusLevel::Error),
-            },
+            Ok((updated, _)) => {
+                self.apply_snippet_update(updated);
+                self.preview_target = PreviewTarget::Fragment(grab.current);
+                self.fragment_grab = None;
+                self.set_status("fragment moved", StatusLevel::Info);
+            }
             Err(error) => self.set_status(error.to_string(), StatusLevel::Error),
         }
     }
@@ -484,11 +482,15 @@ impl App {
 
     pub(super) fn select_list(&mut self, index: usize) {
         if let Some(row) = self.visible.get(index) {
+            if self.selected_id != Some(row.snippet_id)
+                || self.preview_target != PreviewTarget::Fragment(0)
+            {
+                self.preview_selection.clear();
+            }
             self.list_state.select(Some(index));
             self.selected_id = Some(row.snippet_id);
             self.preview_target = PreviewTarget::Fragment(0);
             self.preview_scroll = 0;
-            self.preview.invalidate();
         }
     }
 
@@ -511,13 +513,16 @@ impl App {
             PreviewTarget::Readme => total,
         };
         let next = (current + delta) % rows;
-        self.preview_target = if next < total {
+        let next_target = if next < total {
             PreviewTarget::Fragment(next)
         } else {
             PreviewTarget::Readme
         };
+        if self.preview_target != next_target {
+            self.preview_selection.clear();
+        }
+        self.preview_target = next_target;
         self.preview_scroll = 0;
-        self.preview.invalidate();
     }
 
     pub(in super::super) fn previous_fragment(&mut self) {
@@ -557,7 +562,7 @@ impl App {
         if self.preview_target != target {
             self.preview_target = target;
             self.preview_scroll = 0;
-            self.preview.invalidate();
+            self.preview_selection.clear();
         }
     }
 }
@@ -623,5 +628,62 @@ mod tests {
         assert_eq!(app.preview_target, PreviewTarget::Fragment(2));
         app.next_fragment();
         assert_eq!(app.preview_target, PreviewTarget::Fragment(0));
+    }
+
+    #[test]
+    fn switching_fragments_and_line_numbers_reuses_lru_preview_cache_and_resyncs_selection() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        use ratatui::layout::Rect;
+
+        let (_temporary, mut app) = app_with(Some("snippet level prose\n"));
+        let mut terminal = Terminal::new(TestBackend::new(60, 20)).unwrap();
+
+        let draw = |app: &mut App, terminal: &mut Terminal<TestBackend>| {
+            terminal
+                .draw(|frame| {
+                    crate::tui::preview::draw_preview(frame, app, Rect::new(0, 0, 60, 20));
+                })
+                .unwrap();
+        };
+
+        // Populate Fragment(0), Fragment(1), and Readme in LRU cache.
+        draw(&mut app, &mut terminal);
+        app.next_fragment();
+        draw(&mut app, &mut terminal);
+        app.previous_fragment();
+        app.previous_fragment();
+        assert_eq!(app.preview_target, PreviewTarget::Readme);
+        draw(&mut app, &mut terminal);
+
+        // Return to Fragment(0): must be a cache hit without rebuild!
+        app.next_fragment();
+        assert_eq!(app.preview_target, PreviewTarget::Fragment(0));
+        let snippet = app.selected_snippet().cloned().unwrap();
+        let width = app.layout.preview_content.width.max(1);
+        let (_, rebuilt) = app
+            .preview
+            .get(
+                &snippet,
+                app.preview_target,
+                width,
+                app.show_line_numbers,
+                &app.highlighter,
+                app.theme,
+            )
+            .unwrap();
+        assert!(!rebuilt, "switching back to Fragment(0) must hit LRU cache");
+
+        // Toggling line numbers back to a cached state must resync `preview_selection` rows via `shares_rows`.
+        draw(&mut app, &mut terminal);
+        let point_with_numbers = app.preview_selection.point_at(0, 0).unwrap();
+        app.show_line_numbers = !app.show_line_numbers;
+        draw(&mut app, &mut terminal);
+        app.show_line_numbers = !app.show_line_numbers;
+        draw(&mut app, &mut terminal);
+        assert_eq!(
+            app.preview_selection.point_at(0, 0).unwrap(),
+            point_with_numbers
+        );
     }
 }

@@ -11,7 +11,7 @@ use crate::domain::Fragment;
 use crate::error::{Result, SnipError};
 use crate::render::find_syntax;
 
-use super::selection::cluster_width;
+use super::selection::{cluster_width, text_width};
 use super::theme::TuiTheme;
 
 const PREVIEW_TAB_WIDTH: u16 = 4;
@@ -139,6 +139,9 @@ pub fn markdown(markdown: &str, theme: TuiTheme) -> Text<'static> {
 }
 
 fn expand_preview_tabs(line: &mut Line<'static>) {
+    if !line.spans.iter().any(|span| span.content.contains('\t')) {
+        return;
+    }
     let mut column = 0_u16;
     for span in &mut line.spans {
         if span.content.contains('\t') {
@@ -155,11 +158,7 @@ fn expand_preview_tabs(line: &mut Line<'static>) {
             }
             span.content = expanded.into();
         } else {
-            column = span
-                .content
-                .graphemes(true)
-                .map(cluster_width)
-                .fold(column, u16::saturating_add);
+            column = column.saturating_add(text_width(&span.content));
         }
     }
 }
@@ -285,5 +284,16 @@ mod tests {
                 .iter()
                 .any(|span| span.style != Style::default())
         );
+    }
+
+    #[test]
+    fn lines_without_tabs_remain_unchanged_after_expand_fast_path() {
+        let mut line = Line::from(vec![
+            Span::styled("let ", Style::default().fg(Color::Blue)),
+            Span::raw("msg = \"hello 中文\";"),
+        ]);
+        let original = line.clone();
+        expand_preview_tabs(&mut line);
+        assert_eq!(line, original);
     }
 }

@@ -28,6 +28,7 @@ use super::super::modal::Modal;
 use super::super::palette::PaletteState;
 use super::super::preview::{PreviewCache, PreviewTarget};
 use super::super::selection::PreviewSelection;
+use super::super::snippet_list::{CachedSearchMatcher, VisibleListSummary};
 use super::super::state::{
     Filter, Pane, SearchState, SidebarState, SortMode, StatusMessage, VisibleRow,
 };
@@ -78,6 +79,9 @@ pub struct GitState {
     pub push_in_flight: bool,
     pub pull_in_flight: bool,
     pub fetch_in_flight: bool,
+    pub status_in_flight: bool,
+    pub probe_in_flight: bool,
+    pub auto_commit_in_flight: bool,
     pub fetched_at: Option<Instant>,
     pub sender: Option<Sender<AppEvent>>,
     pub(crate) checked_at: Instant,
@@ -85,14 +89,10 @@ pub struct GitState {
 }
 
 impl GitState {
-    pub(super) fn probe(library: &Library, config: &GitConfig) -> Self {
-        let (repo, unavailable) = match git::probe(library.root()) {
-            Ok(repo) => (Some(repo), None),
-            Err(unavailable) => (None, Some(unavailable)),
-        };
+    pub(super) fn pending(config: &GitConfig) -> Self {
         Self {
-            repo,
-            unavailable,
+            repo: None,
+            unavailable: None,
             status: None,
             error: None,
             open: false,
@@ -110,11 +110,23 @@ impl GitState {
             push_in_flight: false,
             pull_in_flight: false,
             fetch_in_flight: false,
+            status_in_flight: false,
+            probe_in_flight: false,
+            auto_commit_in_flight: false,
             fetched_at: None,
             sender: None,
             checked_at: Instant::now(),
             interval: Duration::from_secs(5),
         }
+    }
+
+    pub(super) fn probe(library: &Library, config: &GitConfig) -> Self {
+        let mut state = Self::pending(config);
+        match git::probe(library.root()) {
+            Ok(repo) => state.repo = Some(repo),
+            Err(unavailable) => state.unavailable = Some(unavailable),
+        }
+        state
     }
 
     pub(super) fn reprobe(&mut self, library: &Library) {
@@ -128,6 +140,9 @@ impl GitState {
         let push_in_flight = self.push_in_flight;
         let pull_in_flight = self.pull_in_flight;
         let fetch_in_flight = self.fetch_in_flight;
+        let status_in_flight = self.status_in_flight;
+        let probe_in_flight = self.probe_in_flight;
+        let auto_commit_in_flight = self.auto_commit_in_flight;
         let fetched_at = self.fetched_at;
         let config = GitConfig {
             auto_commit_interval: self.auto_commit_interval,
@@ -147,6 +162,9 @@ impl GitState {
         self.push_in_flight = push_in_flight;
         self.pull_in_flight = pull_in_flight;
         self.fetch_in_flight = fetch_in_flight;
+        self.status_in_flight = status_in_flight;
+        self.probe_in_flight = probe_in_flight;
+        self.auto_commit_in_flight = auto_commit_in_flight;
         self.fetched_at = fetched_at;
     }
 }
@@ -189,7 +207,9 @@ pub struct App {
     pub sidebar: SidebarState,
     pub filter: Filter,
     pub search: SearchState,
+    pub(crate) search_matcher: CachedSearchMatcher,
     pub visible: Vec<VisibleRow>,
+    pub(crate) visible_summary: VisibleListSummary,
     pub list_state: ListState,
     pub selected_id: Option<Uuid>,
     pub preview_target: PreviewTarget,
