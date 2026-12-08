@@ -1,4 +1,5 @@
 pub mod budget;
+pub(crate) mod cache;
 pub mod clipboard;
 pub mod config;
 pub mod domain;

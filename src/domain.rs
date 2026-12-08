@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
@@ -338,6 +338,15 @@ impl Clone for LazyCatalogIndex {
     }
 }
 
+#[derive(Debug, Default)]
+struct LazyTrigramIndex(Option<Arc<crate::cache::TrigramIndex>>);
+
+impl Clone for LazyTrigramIndex {
+    fn clone(&self) -> Self {
+        Self(None)
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct CatalogSnapshot {
     pub library: LibraryManifest,
@@ -347,6 +356,8 @@ pub struct CatalogSnapshot {
     pub tags: Vec<String>,
     #[serde(skip)]
     index: LazyCatalogIndex,
+    #[serde(skip)]
+    trigrams: LazyTrigramIndex,
 }
 
 impl CatalogSnapshot {
@@ -364,7 +375,17 @@ impl CatalogSnapshot {
             folders,
             tags,
             index: LazyCatalogIndex::default(),
+            trigrams: LazyTrigramIndex::default(),
         }
+    }
+
+    pub(crate) fn with_trigrams(mut self, trigrams: Arc<crate::cache::TrigramIndex>) -> Self {
+        self.trigrams = LazyTrigramIndex(Some(trigrams));
+        self
+    }
+
+    pub(crate) fn trigrams(&self) -> Option<&Arc<crate::cache::TrigramIndex>> {
+        self.trigrams.0.as_ref()
     }
 
     fn index(&self) -> &CatalogIndex {
@@ -377,6 +398,7 @@ impl CatalogSnapshot {
     /// direct mutations to `self.snippets`.
     pub fn invalidate_index(&mut self) {
         self.index = LazyCatalogIndex::default();
+        self.trigrams = LazyTrigramIndex::default();
     }
 
     pub fn get(&self, id: Uuid) -> Option<&Snippet> {
@@ -720,11 +742,15 @@ mod tests {
     fn catalog_snapshot_serialization_skips_lazy_index() {
         let id = Uuid::from_u128(0x1111_1111_0000_0000_0000_0000_0000_0001);
         let catalog = test_catalog(&[id]);
+        let trigrams = Arc::new(crate::cache::TrigramIndex::build(&catalog.snippets));
+        let catalog = catalog.with_trigrams(trigrams);
+        assert!(catalog.trigrams().is_some());
         let before = serde_json::to_value(&catalog).unwrap();
         assert!(catalog.get(id).is_some());
         let after = serde_json::to_value(&catalog).unwrap();
         assert_eq!(before, after);
         assert!(after.get("index").is_none());
+        assert!(after.get("trigrams").is_none());
     }
 
     #[test]
@@ -733,13 +759,17 @@ mod tests {
         let second = Uuid::from_u128(0x937c_aecb_a222_4000_8000_0000_0000_0002);
         let added = Uuid::from_u128(0x937c_aecb_a333_4000_8000_0000_0000_0003);
 
-        let mut original = test_catalog(&[first]);
+        let initial = test_catalog(&[first]);
+        let trigrams = Arc::new(crate::cache::TrigramIndex::build(&initial.snippets));
+        let mut original = initial.with_trigrams(trigrams);
         // Populate the lazy index on `original` before cloning.
         assert_eq!(original.get(first).map(|snippet| snippet.id), Some(first));
         assert_eq!(original.citation_prefix(first), "937caecb");
+        assert!(original.trigrams().is_some());
 
-        // Cloning drops the cached index so mutating `cloned.snippets` rebuilds cleanly.
+        // Cloning drops the cached index and trigrams so mutating `cloned.snippets` rebuilds cleanly.
         let mut cloned = original.clone();
+        assert!(cloned.trigrams().is_none());
         cloned.snippets.extend(test_catalog(&[second]).snippets);
         assert_eq!(cloned.get(second).map(|snippet| snippet.id), Some(second));
         assert_eq!(cloned.citation_prefix(first), "937caecba1");
@@ -749,6 +779,7 @@ mod tests {
         original.snippets.clear();
         original.snippets.extend(test_catalog(&[added]).snippets);
         original.invalidate_index();
+        assert!(original.trigrams().is_none());
         assert!(original.get(first).is_none());
         assert_eq!(original.get(added).map(|snippet| snippet.id), Some(added));
         assert_eq!(original.citation_prefix(added), "937caecb");
