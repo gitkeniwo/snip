@@ -87,13 +87,8 @@ pub fn command_edit(
         // Under `--create` the selector is a title being created, so it is never split.
         args
     } else {
-        let catalog = library.scan()?;
-        let (snippet, fragment) = super::query::resolve_cited(
-            library,
-            &catalog,
-            &args.selector,
-            args.fragment.as_deref(),
-        )?;
+        let (snippet, fragment) =
+            library.resolve_one_with_fragment(&args.selector, args.fragment.as_deref())?;
         let mut resolved = args.clone();
         resolved.selector = snippet.id.to_string();
         resolved.fragment = fragment;
@@ -257,20 +252,25 @@ fn edit_external(
             "external editing requires an interactive terminal; pass a structured change instead, such as --content, --content-file, --title, or --tag",
         ));
     }
-    let catalog = library.scan()?;
     let mut created = false;
-    let original = match library.resolve_snippet_literal(&catalog, &args.selector) {
+    let resolved = if args.create {
+        library.resolve_one_literal(&args.selector)
+    } else {
+        library.resolve_one(&args.selector)
+    };
+    let original = match resolved {
         Ok(snippet) => {
             if args.create && edit_has_creation_options(args) {
                 return Err(SnipError::usage(
                     "--folder, --tag, and --language are only used when --create creates a missing snippet",
                 ));
             }
-            snippet.clone()
+            snippet
         }
         // `--create` depends on the resolver contract that only ambiguity carries a hint.
         // Adding a hint to ordinary not-found errors would silently disable creation.
         Err(error) if args.create && error.kind == ErrorKind::NotFound && error.hint.is_none() => {
+            let catalog = library.scan()?;
             let (snippet, is_new) = create_external_snippet(library, &catalog, args, config)?;
             created = is_new;
             snippet
@@ -358,8 +358,7 @@ fn edit_external(
         }
         return Ok(());
     }
-    let fresh_catalog = library.scan()?;
-    let fresh = library.resolve_snippet(&fresh_catalog, &original.id.to_string())?;
+    let fresh = library.resolve_one(&original.id.to_string())?;
     if fresh.fingerprint != original.fingerprint {
         return Err(SnipError::conflict(format!(
             "snippet changed while the editor was open: expected {}, found {}",
@@ -571,9 +570,8 @@ fn replacement_content(
         return Ok((content, if_hash));
     };
     let range = LineRange::parse(lines)?;
-    let catalog = library.scan()?;
-    let snippet = library.resolve_snippet(&catalog, selector)?;
-    let current = library.resolve_fragment(snippet, fragment)?;
+    let snippet = library.resolve_one(selector)?;
+    let current = library.resolve_fragment(&snippet, fragment)?;
     let spliced = splice_lines(&current.content, range, replacement)?;
     let pinned = if optimistic.force {
         if_hash

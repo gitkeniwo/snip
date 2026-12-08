@@ -227,8 +227,7 @@ fn command_gist_open(
 
 fn resolve(library: &Library, selector: &str) -> Result<Snippet> {
     let _lock = library.lock()?;
-    let catalog = library.scan()?;
-    Ok(library.resolve_snippet(&catalog, selector)?.clone())
+    library.resolve_one(selector)
 }
 
 fn require_linked(snippet: &Snippet) -> Result<&RemoteRecord> {

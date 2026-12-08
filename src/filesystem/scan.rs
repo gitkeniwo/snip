@@ -3,7 +3,9 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::domain::{CatalogSnapshot, Fingerprint, Fragment, Snippet, SnippetManifest};
+use crate::domain::{
+    CatalogSnapshot, Fingerprint, Fragment, MetadataCatalog, Snippet, SnippetManifest,
+};
 use crate::error::{Result, SnipError};
 
 use super::io::{
@@ -19,6 +21,15 @@ pub(crate) const SNIPPET_MANIFEST: &str = "snippet.toml";
 impl Library {
     pub fn scan(&self) -> Result<CatalogSnapshot> {
         crate::cache::load_full_catalog(self)
+    }
+
+    /// Loads metadata-only catalog fields when the sectioned cache is clean,
+    /// falling back to [`Self::scan`] when stale or absent.
+    pub fn scan_metadata(&self) -> Result<MetadataCatalog> {
+        if let Some(meta_catalog) = crate::cache::load_validated_metadata(self)? {
+            return Ok(meta_catalog);
+        }
+        self.scan().map(MetadataCatalog::from_snapshot)
     }
 
     pub fn load_snippet(&self, package_path: &Path) -> Result<Snippet> {
@@ -37,6 +48,105 @@ impl Library {
         })
     }
 
+    /// Resolves a whole-snippet selector directly on disk when the metadata cache
+    /// can uniquely identify the target package, falling back to [`Self::scan`].
+    pub fn resolve_one(&self, selector: &str) -> Result<Snippet> {
+        self.resolve_one_with_citation(selector)
+            .map(|(snippet, _)| snippet)
+    }
+
+    /// Resolves a literal selector with no `#fragment` citation handling, using
+    /// the targeted single-package fast path when possible.
+    pub fn resolve_one_literal(&self, selector: &str) -> Result<Snippet> {
+        self.resolve_one_literal_with_citation(selector)
+            .map(|(snippet, _)| snippet)
+    }
+
+    /// Resolves a whole-snippet selector and computes its shortest unique
+    /// citation prefix without reading unrelated snippet bodies.
+    pub fn resolve_one_with_citation(&self, selector: &str) -> Result<(Snippet, String)> {
+        if split_citation(selector).is_some() {
+            if let Some(meta_cache) = crate::cache::load_metadata_only(self)? {
+                match crate::cache::resolve_one_fast(self, &meta_cache, selector, true)? {
+                    crate::cache::ResolveOneFast::Hit(snippet, citation) => {
+                        return Ok((*snippet, citation));
+                    }
+                    crate::cache::ResolveOneFast::LiteralNotFound => {
+                        return Err(citation_not_allowed_error(selector));
+                    }
+                    crate::cache::ResolveOneFast::Fallback => {}
+                }
+            }
+            let catalog = self.scan()?;
+            let snippet = self.resolve_snippet(&catalog, selector)?.clone();
+            let citation = catalog.citation_prefix(snippet.id);
+            return Ok((snippet, citation));
+        }
+        self.resolve_one_literal_with_citation(selector)
+    }
+
+    /// Resolves `<snippet>[#<fragment>]` and returns `(snippet, cited_fragment, citation_prefix)`.
+    pub fn resolve_one_citation(
+        &self,
+        selector: &str,
+    ) -> Result<(Snippet, Option<String>, String)> {
+        if let Some((left, fragment)) = split_citation(selector) {
+            if let Some(meta_cache) = crate::cache::load_metadata_only(self)? {
+                match crate::cache::resolve_one_fast(self, &meta_cache, selector, true)? {
+                    crate::cache::ResolveOneFast::Hit(snippet, citation) => {
+                        return Ok((*snippet, None, citation));
+                    }
+                    crate::cache::ResolveOneFast::LiteralNotFound => {
+                        if let crate::cache::ResolveOneFast::Hit(snippet, citation) =
+                            crate::cache::resolve_one_fast(self, &meta_cache, left, false)?
+                        {
+                            return Ok((*snippet, Some(fragment.to_owned()), citation));
+                        }
+                    }
+                    crate::cache::ResolveOneFast::Fallback => {}
+                }
+            }
+            let catalog = self.scan()?;
+            let (snippet, cited) = self.resolve_citation(&catalog, selector)?;
+            let citation = catalog.citation_prefix(snippet.id);
+            return Ok((snippet.clone(), cited.map(str::to_owned), citation));
+        }
+        let (snippet, citation) = self.resolve_one_literal_with_citation(selector)?;
+        Ok((snippet, None, citation))
+    }
+
+    /// Resolves `<snippet>[#<fragment>]` plus an optional explicit `--fragment`,
+    /// rejecting a fragment supplied twice.
+    pub fn resolve_one_with_fragment(
+        &self,
+        selector: &str,
+        explicit_fragment: Option<&str>,
+    ) -> Result<(Snippet, Option<String>)> {
+        let (snippet, cited, _) = self.resolve_one_citation(selector)?;
+        if cited.is_some() && explicit_fragment.is_some() {
+            return Err(SnipError::usage(
+                "fragment given twice (`#n` and `--fragment`)",
+            ));
+        }
+        Ok((
+            snippet,
+            cited.or_else(|| explicit_fragment.map(str::to_owned)),
+        ))
+    }
+
+    fn resolve_one_literal_with_citation(&self, selector: &str) -> Result<(Snippet, String)> {
+        if let Some(meta_cache) = crate::cache::load_metadata_only(self)?
+            && let crate::cache::ResolveOneFast::Hit(snippet, citation) =
+                crate::cache::resolve_one_fast(self, &meta_cache, selector, false)?
+        {
+            return Ok((*snippet, citation));
+        }
+        let catalog = self.scan()?;
+        let snippet = self.resolve_snippet_literal(&catalog, selector)?.clone();
+        let citation = catalog.citation_prefix(snippet.id);
+        Ok((snippet, citation))
+    }
+
     /// Resolves a selector for a command that acts on a whole snippet. A citation's
     /// `#fragment` part is rejected with a usage error rather than a confusing not-found.
     pub fn resolve_snippet<'a>(
@@ -47,9 +157,7 @@ impl Library {
         self.resolve_snippet_literal(catalog, selector)
             .map_err(|error| {
                 if is_plain_not_found(&error) && split_citation(selector).is_some() {
-                    SnipError::usage(format!(
-                        "{selector:?} names a fragment, but this command acts on a whole snippet; drop the `#n` part"
-                    ))
+                    citation_not_allowed_error(selector)
                 } else {
                     error
                 }
@@ -548,6 +656,12 @@ fn update_modified_time(
 
 fn is_plain_not_found(error: &SnipError) -> bool {
     error.kind == crate::error::ErrorKind::NotFound && error.hint.is_none()
+}
+
+fn citation_not_allowed_error(selector: &str) -> SnipError {
+    SnipError::usage(format!(
+        "{selector:?} names a fragment, but this command acts on a whole snippet; drop the `#n` part"
+    ))
 }
 
 /// Splits `<snippet-prefix>#<fragment>` into its two selectors.

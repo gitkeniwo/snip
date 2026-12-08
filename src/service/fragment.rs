@@ -20,8 +20,7 @@ pub fn add_fragment(
         ));
     }
     let _lock = library.lock()?;
-    let catalog = library.scan()?;
-    let snippet = library.resolve_snippet(&catalog, selector)?.clone();
+    let snippet = library.resolve_one(selector)?;
     ensure_mutable(&snippet, options.force)?;
     ensure_hash(&snippet, options.if_hash.as_ref())?;
     let old_fingerprint = snippet.fingerprint.clone();
@@ -95,8 +94,7 @@ pub fn remove_fragment(
     force: bool,
 ) -> Result<(Snippet, ChangeSet)> {
     let _lock = library.lock()?;
-    let catalog = library.scan()?;
-    let snippet = library.resolve_snippet(&catalog, selector)?.clone();
+    let snippet = library.resolve_one(selector)?;
     ensure_mutable(&snippet, force)?;
     ensure_hash(&snippet, if_hash)?;
     if snippet.fragments.len() == 1 {
@@ -149,8 +147,7 @@ pub fn reorder_fragment(
         return Err(SnipError::usage("fragment positions start at 1"));
     }
     let _lock = library.lock()?;
-    let catalog = library.scan()?;
-    let snippet = library.resolve_snippet(&catalog, selector)?.clone();
+    let snippet = library.resolve_one(selector)?;
     ensure_mutable(&snippet, force)?;
     ensure_hash(&snippet, if_hash)?;
     let old_fingerprint = snippet.fingerprint.clone();

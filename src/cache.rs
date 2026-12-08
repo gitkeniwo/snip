@@ -8,13 +8,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 use crate::domain::{
-    CatalogSnapshot, Fingerprint, Fragment, FragmentManifest, RemoteRecord, Snippet,
-    SnippetManifest, SourceMetadata,
+    BriefSearch, CatalogSnapshot, Fingerprint, Fragment, FragmentManifest, MetadataCatalog,
+    RemoteRecord, Snippet, SnippetManifest, SnippetMeta, SourceMetadata, build_sorted_ids,
+    citation_prefix_from_neighbors,
 };
 use crate::error::{Result, SnipError};
 use crate::filesystem::Library;
 use crate::filesystem::paths::path_to_slashes;
 use crate::filesystem::scan::{SNIPPET_MANIFEST, sort_snippet_entries, walk_snippets_with_stats};
+use crate::search::{SearchQuery, search_brief_candidates};
 
 const CACHE_DIR_REL: &str = ".snip/cache";
 const CACHE_FILE_NAME: &str = "catalog.v1.bin";
@@ -133,7 +135,6 @@ pub(crate) struct CachedPackageMeta {
     pub(crate) modified_at: Option<String>,
     pub(crate) fingerprint_bytes: [u8; 32],
     pub(crate) fingerprint: String,
-    #[allow(dead_code)] // Used by Phase 3B metadata-only readers
     pub(crate) content_bytes: usize,
     pub(crate) has_readme: bool,
     pub(crate) content_blob_offset: u64,
@@ -151,9 +152,9 @@ pub(crate) struct CachedMeta {
     pub(crate) packages: Vec<CachedPackageMeta>,
 }
 
-#[allow(dead_code)]
 #[derive(Debug)]
 pub(crate) struct ValidatedMetadataCache {
+    #[allow(dead_code)]
     pub(crate) cache_path: PathBuf,
     pub(crate) cache_written_secs: i64,
     pub(crate) cache_written_nanos: u32,
@@ -162,6 +163,7 @@ pub(crate) struct ValidatedMetadataCache {
     pub(crate) trigram_hash: [u8; 32],
     pub(crate) content_offset: u64,
     pub(crate) content_len: u64,
+    #[allow(dead_code)]
     pub(crate) content_hash: [u8; 32],
     pub(crate) meta: CachedMeta,
 }
@@ -326,6 +328,10 @@ impl TrigramIndex {
 
     pub(crate) fn matches_snippets(&self, snippets: &[Snippet]) -> bool {
         self.signature == snippets_signature(snippets)
+    }
+
+    pub(crate) fn matches_packages(&self, packages: &[CachedPackageMeta]) -> bool {
+        self.signature == packages_signature(packages)
     }
 
     pub(crate) fn non_ascii_indices(&self) -> Vec<usize> {
@@ -498,21 +504,53 @@ fn mix64(mut x: u64) -> u64 {
     x ^ (x >> 31)
 }
 
+fn snippet_signature_item(
+    id: Uuid,
+    title: &str,
+    tags_len: usize,
+    content_bytes: usize,
+    fingerprint: &str,
+) -> u64 {
+    let id_u128 = id.as_u128();
+    let mut h = mix64(id_u128 as u64) ^ mix64((id_u128 >> 64) as u64);
+    h = mix64(h ^ (title.len() as u64));
+    for &byte in title.as_bytes() {
+        h = h.rotate_left(5).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ u64::from(byte);
+    }
+    h = mix64(h ^ (tags_len as u64));
+    h = mix64(h ^ (content_bytes as u64));
+    h = mix64(h ^ (fingerprint.len() as u64));
+    for &byte in fingerprint.as_bytes().iter().take(16) {
+        h = h.rotate_left(7) ^ u64::from(byte);
+    }
+    h
+}
+
 fn snippets_signature(snippets: &[Snippet]) -> u64 {
     let mut acc = mix64(snippets.len() as u64);
     for snippet in snippets {
-        let id_u128 = snippet.id.as_u128();
-        let mut h = mix64(id_u128 as u64) ^ mix64((id_u128 >> 64) as u64);
-        h = mix64(h ^ (snippet.title.len() as u64));
-        for &byte in snippet.title.as_bytes() {
-            h = h.rotate_left(5).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ u64::from(byte);
-        }
-        h = mix64(h ^ (snippet.tags.len() as u64));
-        h = mix64(h ^ (snippet.content_bytes() as u64));
-        h = mix64(h ^ (snippet.fingerprint.0.len() as u64));
-        for &byte in snippet.fingerprint.0.as_bytes().iter().take(16) {
-            h = h.rotate_left(7) ^ u64::from(byte);
-        }
+        let h = snippet_signature_item(
+            snippet.id,
+            &snippet.title,
+            snippet.tags.len(),
+            snippet.content_bytes(),
+            &snippet.fingerprint.0,
+        );
+        acc = mix64(acc.wrapping_add(h));
+    }
+    acc
+}
+
+fn packages_signature(packages: &[CachedPackageMeta]) -> u64 {
+    let mut acc = mix64(packages.len() as u64);
+    for pkg in packages {
+        let h = snippet_signature_item(
+            pkg.manifest.id,
+            &pkg.manifest.title,
+            pkg.manifest.tags.len(),
+            pkg.content_bytes,
+            &pkg.fingerprint,
+        );
         acc = mix64(acc.wrapping_add(h));
     }
     acc
@@ -614,13 +652,88 @@ fn cache_file_path(library: &Library) -> PathBuf {
     cache_dir_path(library).join(CACHE_FILE_NAME)
 }
 
-#[allow(dead_code)]
 pub(crate) fn invalidate(library: &Library) {
     let _ = fs::remove_file(cache_file_path(library));
 }
 
-#[allow(dead_code)]
+pub(crate) fn remove_if_corrupt(library: &Library) {
+    let cache_path = cache_file_path(library);
+    match fs::symlink_metadata(&cache_path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => invalidate(library),
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() {
+                invalidate(library);
+            } else if metadata.is_dir() {
+                let _ = fs::remove_dir_all(&cache_path);
+            } else if !metadata.is_file() || !is_cache_file_valid(library, &cache_path) {
+                invalidate(library);
+            }
+        }
+    }
+}
+
+fn is_cache_file_valid(library: &Library, cache_path: &Path) -> bool {
+    let Ok(mut file) = File::open(cache_path) else {
+        return false;
+    };
+    let Ok(file_meta) = file.metadata() else {
+        return false;
+    };
+    if !file_meta.is_file() {
+        return false;
+    }
+    let capacity = usize::try_from(file_meta.len()).unwrap_or(0);
+    let mut bytes = Vec::with_capacity(capacity);
+    if file.read_to_end(&mut bytes).is_err() {
+        return false;
+    }
+    let Some(header) = CacheHeader::decode(&bytes, bytes.len() as u64) else {
+        return false;
+    };
+    let Some(meta_slice) = slice_section(&bytes, header.meta_offset, header.meta_len) else {
+        return false;
+    };
+    let Some(trigram_slice) = slice_section(&bytes, header.trigram_offset, header.trigram_len)
+    else {
+        return false;
+    };
+    let Some(content_slice) = slice_section(&bytes, header.content_offset, header.content_len)
+    else {
+        return false;
+    };
+    if blake3::hash(meta_slice).as_bytes() != &header.meta_hash
+        || blake3::hash(trigram_slice).as_bytes() != &header.trigram_hash
+        || blake3::hash(content_slice).as_bytes() != &header.content_hash
+    {
+        return false;
+    }
+    let Some(meta) = CachedMeta::decode(meta_slice) else {
+        return false;
+    };
+    if meta.library_id != library.manifest().id || meta.watched_dirs.is_empty() {
+        return false;
+    }
+    let Some(trigrams) = TrigramIndex::decode(trigram_slice, meta.packages.len()) else {
+        return false;
+    };
+    if !trigrams.matches_packages(&meta.packages) {
+        return false;
+    }
+    meta.packages.iter().all(|pkg| {
+        pkg.content_blob_offset
+            .checked_add(pkg.content_blob_len)
+            .is_some_and(|end| end <= header.content_len)
+    })
+}
+
 pub(crate) fn load_metadata_only(library: &Library) -> Result<Option<ValidatedMetadataCache>> {
+    Ok(load_metadata_only_with_file(library)?.map(|(cache, _)| cache))
+}
+
+fn load_metadata_only_with_file(
+    library: &Library,
+) -> Result<Option<(ValidatedMetadataCache, File)>> {
     let cache_dir = cache_dir_path(library);
     let Ok(dir_meta) = fs::symlink_metadata(&cache_dir) else {
         return Ok(None);
@@ -683,18 +796,386 @@ pub(crate) fn load_metadata_only(library: &Library) -> Result<Option<ValidatedMe
         return Ok(None);
     }
 
-    Ok(Some(ValidatedMetadataCache {
-        cache_path,
-        cache_written_secs: header.cache_written_secs,
-        cache_written_nanos: header.cache_written_nanos,
-        trigram_offset: header.trigram_offset,
-        trigram_len: header.trigram_len,
-        trigram_hash: header.trigram_hash,
-        content_offset: header.content_offset,
-        content_len: header.content_len,
-        content_hash: header.content_hash,
-        meta,
-    }))
+    Ok(Some((
+        ValidatedMetadataCache {
+            cache_path,
+            cache_written_secs: header.cache_written_secs,
+            cache_written_nanos: header.cache_written_nanos,
+            trigram_offset: header.trigram_offset,
+            trigram_len: header.trigram_len,
+            trigram_hash: header.trigram_hash,
+            content_offset: header.content_offset,
+            content_len: header.content_len,
+            content_hash: header.content_hash,
+            meta,
+        },
+        file,
+    )))
+}
+
+pub(crate) fn load_validated_metadata(library: &Library) -> Result<Option<MetadataCatalog>> {
+    let Some(validated) = load_metadata_only(library)? else {
+        return Ok(None);
+    };
+    if !is_tags_stat_clean(
+        library,
+        &validated.meta.tags_stat,
+        validated.cache_written_secs,
+        validated.cache_written_nanos,
+    ) {
+        return Ok(None);
+    }
+    let snippets_dir = library.snippets_dir();
+    let clean_flags = crate::parallel::map_parallel_infallible(&validated.meta.packages, |pkg| {
+        validate_cached_package(
+            &snippets_dir,
+            pkg,
+            validated.cache_written_secs,
+            validated.cache_written_nanos,
+        ) == PkgValidation::Clean
+    });
+    if !clean_flags.into_iter().all(|clean| clean) {
+        return Ok(None);
+    }
+
+    let snippets = validated
+        .meta
+        .packages
+        .into_iter()
+        .map(|pkg| SnippetMeta {
+            id: pkg.manifest.id,
+            title: pkg.manifest.title,
+            folder: pkg.folder,
+            tags: pkg.manifest.tags,
+            pinned: pkg.manifest.pinned,
+            locked: pkg.manifest.locked,
+            created_at: pkg.manifest.created_at,
+            modified_at: pkg.modified_at,
+            fingerprint: Fingerprint(pkg.fingerprint),
+            fragments: pkg.manifest.fragments.len(),
+            content_bytes: pkg.content_bytes,
+            package_path: join_slash_path(&snippets_dir, &pkg.rel_path),
+        })
+        .collect();
+
+    Ok(Some(MetadataCatalog::new(
+        library.manifest.clone(),
+        library.root.clone(),
+        snippets,
+        validated.meta.folders,
+        validated.meta.tags,
+    )))
+}
+
+pub(crate) enum ResolveOneFast {
+    Hit(Box<Snippet>, String),
+    LiteralNotFound,
+    Fallback,
+}
+
+pub(crate) fn resolve_one_fast(
+    library: &Library,
+    meta_cache: &ValidatedMetadataCache,
+    selector: &str,
+    check_manifests_on_miss: bool,
+) -> Result<ResolveOneFast> {
+    let snippets_dir = library.snippets_dir();
+    let normalized_path = selector.trim_start_matches("snippets/").trim_matches('/');
+
+    let path_matches = meta_cache
+        .meta
+        .packages
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, pkg)| (pkg.rel_path == normalized_path).then_some(idx))
+        .collect::<Vec<_>>();
+    if let [idx] = path_matches.as_slice() {
+        return load_matched_package(library, &snippets_dir, &meta_cache.meta.packages, *idx);
+    }
+
+    let compact = selector.replace('-', "").to_lowercase();
+    if compact.len() >= 8 && compact.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        let id_matches = meta_cache
+            .meta
+            .packages
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, pkg)| uuid_matches_prefix(pkg.manifest.id, &compact).then_some(idx))
+            .collect::<Vec<_>>();
+        return match id_matches.as_slice() {
+            [idx] => load_matched_package(library, &snippets_dir, &meta_cache.meta.packages, *idx),
+            _ => Ok(ResolveOneFast::Fallback),
+        };
+    }
+
+    if !are_all_manifest_stats_clean(
+        &snippets_dir,
+        &meta_cache.meta.packages,
+        meta_cache.cache_written_secs,
+        meta_cache.cache_written_nanos,
+    ) {
+        return Ok(ResolveOneFast::Fallback);
+    }
+
+    let title_matches = meta_cache
+        .meta
+        .packages
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, pkg)| (pkg.manifest.title == selector).then_some(idx))
+        .collect::<Vec<_>>();
+    match title_matches.as_slice() {
+        [idx] => load_matched_package(library, &snippets_dir, &meta_cache.meta.packages, *idx),
+        [] => {
+            for candidate in [selector, normalized_path] {
+                if let Some((folder, title)) = candidate.rsplit_once('/') {
+                    let folder_matches = meta_cache
+                        .meta
+                        .packages
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(idx, pkg)| {
+                            (pkg.folder == folder && pkg.manifest.title == title).then_some(idx)
+                        })
+                        .collect::<Vec<_>>();
+                    match folder_matches.as_slice() {
+                        [] => continue,
+                        [idx] => {
+                            return load_matched_package(
+                                library,
+                                &snippets_dir,
+                                &meta_cache.meta.packages,
+                                *idx,
+                            );
+                        }
+                        _ => return Ok(ResolveOneFast::Fallback),
+                    }
+                }
+            }
+            if check_manifests_on_miss {
+                Ok(ResolveOneFast::LiteralNotFound)
+            } else {
+                Ok(ResolveOneFast::Fallback)
+            }
+        }
+        _ => Ok(ResolveOneFast::Fallback),
+    }
+}
+
+fn load_matched_package(
+    library: &Library,
+    snippets_dir: &Path,
+    packages: &[CachedPackageMeta],
+    idx: usize,
+) -> Result<ResolveOneFast> {
+    let pkg = &packages[idx];
+    let pkg_path = join_slash_path(snippets_dir, &pkg.rel_path);
+    match fs::symlink_metadata(&pkg_path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            // Let `load_snippet` emit the exact symlink validation error.
+        }
+        Ok(_) => {
+            if let Err(error) = fs::symlink_metadata(pkg_path.join(SNIPPET_MANIFEST))
+                && error.kind() == std::io::ErrorKind::NotFound
+            {
+                return Ok(ResolveOneFast::Fallback);
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(ResolveOneFast::Fallback);
+        }
+        Err(_) => {}
+    }
+    let loaded = library.load_snippet(&pkg_path)?;
+    if loaded.id != pkg.manifest.id {
+        return Ok(ResolveOneFast::Fallback);
+    }
+    let citation = citation_prefix_for_meta(packages, loaded.id);
+    Ok(ResolveOneFast::Hit(Box::new(loaded), citation))
+}
+
+fn uuid_matches_prefix(id: Uuid, compact_lower: &str) -> bool {
+    let mut buf = [0u8; 32];
+    id.simple()
+        .encode_lower(&mut buf)
+        .starts_with(compact_lower)
+}
+
+fn citation_prefix_for_meta(packages: &[CachedPackageMeta], id: Uuid) -> String {
+    let own = id.as_u128();
+    let mut pred: Option<u128> = None;
+    let mut succ: Option<u128> = None;
+    for pkg in packages {
+        let other = pkg.manifest.id.as_u128();
+        if other < own && pred.is_none_or(|best| other > best) {
+            pred = Some(other);
+        } else if other > own && succ.is_none_or(|best| other < best) {
+            succ = Some(other);
+        }
+    }
+    citation_prefix_from_neighbors(pred, succ, id)
+}
+
+fn are_all_manifest_stats_clean(
+    snippets_dir: &Path,
+    packages: &[CachedPackageMeta],
+    cache_written_secs: i64,
+    cache_written_nanos: u32,
+) -> bool {
+    let statuses = crate::parallel::map_parallel_infallible(packages, |pkg| {
+        is_manifest_stat_clean(snippets_dir, pkg, cache_written_secs, cache_written_nanos)
+    });
+    statuses.into_iter().all(|clean| clean)
+}
+
+fn is_manifest_stat_clean(
+    snippets_dir: &Path,
+    pkg: &CachedPackageMeta,
+    cache_written_secs: i64,
+    cache_written_nanos: u32,
+) -> bool {
+    let Some((rel_file, cached_stat)) = pkg.managed_files.first() else {
+        return false;
+    };
+    if rel_file != SNIPPET_MANIFEST {
+        return false;
+    }
+    let manifest_path = join_slash_path(snippets_dir, &pkg.rel_path).join(SNIPPET_MANIFEST);
+    let Ok(metadata) = fs::symlink_metadata(&manifest_path) else {
+        return false;
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return false;
+    }
+    let stat = FsStat::from_metadata(&metadata);
+    stat == *cached_stat && !stat.is_racy(cache_written_secs, cache_written_nanos)
+}
+
+pub(crate) fn search_brief_cached(
+    library: &Library,
+    query: &SearchQuery<'_>,
+    limit: Option<usize>,
+) -> Result<Option<BriefSearch>> {
+    let Some(needle) = query.ascii_trigram_needle() else {
+        return Ok(None);
+    };
+    let Some((validated, mut file)) = load_metadata_only_with_file(library)? else {
+        return Ok(None);
+    };
+    if !is_tags_stat_clean(
+        library,
+        &validated.meta.tags_stat,
+        validated.cache_written_secs,
+        validated.cache_written_nanos,
+    ) {
+        return Ok(None);
+    }
+    let snippets_dir = library.snippets_dir();
+    let clean_flags = crate::parallel::map_parallel_infallible(&validated.meta.packages, |pkg| {
+        validate_cached_package(
+            &snippets_dir,
+            pkg,
+            validated.cache_written_secs,
+            validated.cache_written_nanos,
+        ) == PkgValidation::Clean
+    });
+    if !clean_flags.into_iter().all(|clean| clean) {
+        return Ok(None);
+    }
+
+    let Ok(trigram_len) = usize::try_from(validated.trigram_len) else {
+        return Ok(None);
+    };
+    if file
+        .seek(SeekFrom::Start(validated.trigram_offset))
+        .is_err()
+    {
+        return Ok(None);
+    }
+    let mut trigram_bytes = vec![0u8; trigram_len];
+    if file.read_exact(&mut trigram_bytes).is_err() {
+        return Ok(None);
+    }
+    if blake3::hash(&trigram_bytes).as_bytes() != &validated.trigram_hash {
+        return Ok(None);
+    }
+    let Some(trigrams) = TrigramIndex::decode(&trigram_bytes, validated.meta.packages.len()) else {
+        return Ok(None);
+    };
+    if !trigrams.matches_packages(&validated.meta.packages) {
+        return Ok(None);
+    }
+
+    let Some(raw_candidates) = trigrams.candidates(needle) else {
+        return Ok(None);
+    };
+    let candidates = raw_candidates
+        .into_iter()
+        .filter(|&idx| {
+            validated
+                .meta
+                .packages
+                .get(idx)
+                .is_some_and(|pkg| query.matches_filters(&pkg.folder, &pkg.manifest.tags))
+        })
+        .collect::<Vec<_>>();
+
+    if candidates.is_empty() {
+        return Ok(Some(BriefSearch {
+            total: 0,
+            results: Vec::new(),
+        }));
+    }
+
+    if candidates.len() > validated.meta.packages.len() / 2 && candidates.len() > 128 {
+        return Ok(None);
+    }
+
+    let mut candidate_snippets = Vec::with_capacity(candidates.len());
+    let mut blob_buf = Vec::new();
+    for idx in candidates {
+        let pkg = &validated.meta.packages[idx];
+        let Some(end) = pkg.content_blob_offset.checked_add(pkg.content_blob_len) else {
+            return Ok(None);
+        };
+        if end > validated.content_len {
+            return Ok(None);
+        }
+        let Some(abs_offset) = validated
+            .content_offset
+            .checked_add(pkg.content_blob_offset)
+        else {
+            return Ok(None);
+        };
+        let Ok(blob_len) = usize::try_from(pkg.content_blob_len) else {
+            return Ok(None);
+        };
+        if file.seek(SeekFrom::Start(abs_offset)).is_err() {
+            return Ok(None);
+        }
+        blob_buf.resize(blob_len, 0);
+        if file.read_exact(&mut blob_buf).is_err() {
+            return Ok(None);
+        }
+        let Some(snippet) = decode_snippet_from_blob(&snippets_dir, pkg, &blob_buf) else {
+            return Ok(None);
+        };
+        if snippet.content_bytes() != pkg.content_bytes {
+            return Ok(None);
+        }
+        candidate_snippets.push((idx, snippet));
+    }
+
+    let sorted_ids = build_sorted_ids(
+        validated.meta.packages.iter().map(|pkg| pkg.manifest.id),
+        validated.meta.packages.len(),
+    );
+    Ok(Some(search_brief_candidates(
+        &candidate_snippets,
+        &sorted_ids,
+        query,
+        limit,
+    )))
 }
 
 pub(crate) fn load_full_catalog(library: &Library) -> Result<CatalogSnapshot> {
@@ -1449,6 +1930,14 @@ fn decode_snippet_from_meta(
         pkg.content_blob_offset,
         pkg.content_blob_len,
     )?;
+    decode_snippet_from_blob(snippets_dir, pkg, blob)
+}
+
+fn decode_snippet_from_blob(
+    snippets_dir: &Path,
+    pkg: &CachedPackageMeta,
+    blob: &[u8],
+) -> Option<Snippet> {
     let mut reader = Reader::new(blob);
     let readme = reader.read_opt_str()?;
     if readme.is_some() != pkg.has_readme {
@@ -2426,5 +2915,641 @@ mod tests {
             idx_after_one.search(&SearchQuery::new("special_token_19", false).unwrap());
         assert_eq!(updated_hits.len(), 1);
         assert_eq!(updated_hits[0].snippet_id, created[19].id);
+    }
+
+    #[test]
+    fn scan_metadata_matches_scan_and_skips_section3_when_warm() {
+        let temporary = tempfile::tempdir().unwrap();
+        let library = Library::init(&temporary.path().join("ScanMeta.sniplib"), None).unwrap();
+
+        let mut created = Vec::new();
+        for index in 0..20 {
+            let folder = match index % 3 {
+                0 => Some("Ops/Docker".to_owned()),
+                1 => Some("Lang/Rust".to_owned()),
+                _ => None,
+            };
+            let snippet = create_snippet(
+                &library,
+                &CreateOptions {
+                    title: format!("Meta-{index:02}"),
+                    folder,
+                    tags: vec![format!("t{}", index % 4)],
+                    language: if index % 2 == 0 { "rust" } else { "bash" }.to_owned(),
+                    content: format!("line 1 of {index}\nline 2 of {index}\n"),
+                    readme: (index % 2 == 0).then(|| format!("# Readme {index}\n")),
+                    note: (index % 3 == 0).then(|| format!("note {index}\n")),
+                    pinned: index == 5,
+                    ..CreateOptions::default()
+                },
+            )
+            .unwrap();
+            created.push(snippet);
+        }
+
+        let full = library.scan().unwrap();
+        thread::sleep(Duration::from_millis(15));
+
+        let meta_catalog = load_validated_metadata(&library).unwrap().unwrap();
+        assert_eq!(meta_catalog.library.id, full.library.id);
+        assert_eq!(meta_catalog.folders, full.folders);
+        assert_eq!(meta_catalog.tags, full.tags);
+        assert_eq!(meta_catalog.snippets.len(), full.snippets.len());
+        for (meta, snippet) in meta_catalog.snippets.iter().zip(&full.snippets) {
+            assert_eq!(meta.id, snippet.id);
+            assert_eq!(meta.title, snippet.title);
+            assert_eq!(meta.folder, snippet.folder);
+            assert_eq!(meta.tags, snippet.tags);
+            assert_eq!(meta.pinned, snippet.pinned);
+            assert_eq!(meta.locked, snippet.locked);
+            assert_eq!(meta.created_at, snippet.created_at);
+            assert_eq!(meta.modified_at, snippet.modified_at);
+            assert_eq!(meta.fingerprint, snippet.fingerprint);
+            assert_eq!(meta.fragments, snippet.loaded_fragments.len());
+            assert_eq!(meta.content_bytes, snippet.content_bytes());
+            assert_eq!(meta.package_path, snippet.package_path);
+            assert_eq!(
+                meta_catalog.citation_prefix(meta.id),
+                full.citation_prefix(snippet.id)
+            );
+        }
+
+        // Verify `load_validated_metadata` does not read Section 3 at all:
+        // corrupting a byte in Section 3 leaves `load_validated_metadata` succeeding,
+        // whereas `library.scan()` detects the Section 3 hash mismatch and heals.
+        let path = cache_file_path(&library);
+        let original_cache = fs::read(&path).unwrap();
+        let mut corrupted_section3 = original_cache.clone();
+        let last = corrupted_section3.len() - 1;
+        corrupted_section3[last] ^= 0x55;
+        fs::write(&path, &corrupted_section3).unwrap();
+        assert!(load_validated_metadata(&library).unwrap().is_some());
+
+        // Restore valid cache, then test external edit detection by `scan_metadata()`.
+        fs::write(&path, &original_cache).unwrap();
+        fs::write(
+            &created[3].loaded_fragments[0].absolute_path,
+            "externally updated body\n",
+        )
+        .unwrap();
+        assert!(load_validated_metadata(&library).unwrap().is_none());
+        let after_edit = library.scan_metadata().unwrap();
+        let edited_meta = after_edit
+            .snippets
+            .iter()
+            .find(|s| s.id == created[3].id)
+            .unwrap();
+        assert_eq!(
+            edited_meta.content_bytes,
+            "externally updated body\n".len()
+                + created[3].readme.as_ref().map_or(0, String::len)
+                + created[3].loaded_fragments[0]
+                    .note_content
+                    .as_ref()
+                    .map_or(0, String::len)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scan_metadata_catches_injected_symlink_in_attachments() {
+        use std::os::unix::fs::symlink;
+
+        let temporary = tempfile::tempdir().unwrap();
+        let library = Library::init(&temporary.path().join("MetaSymlink.sniplib"), None).unwrap();
+        let target = create_snippet(
+            &library,
+            &CreateOptions {
+                title: "Safe".to_owned(),
+                content: "ok\n".to_owned(),
+                ..CreateOptions::default()
+            },
+        )
+        .unwrap();
+
+        let _ = library.scan().unwrap();
+        thread::sleep(Duration::from_millis(15));
+        assert!(load_validated_metadata(&library).unwrap().is_some());
+
+        let evil = target.package_path.join("attachments/evil");
+        symlink("/etc/hosts", &evil).unwrap();
+        assert!(load_validated_metadata(&library).unwrap().is_none());
+        assert_eq!(
+            library.scan_metadata().unwrap_err().kind,
+            ErrorKind::Validation
+        );
+    }
+
+    #[test]
+    fn resolve_one_warm_cache_covers_all_selectors_external_edits_and_errors() {
+        let temporary = tempfile::tempdir().unwrap();
+        let library = Library::init(&temporary.path().join("ResolveOne.sniplib"), None).unwrap();
+
+        let id_a = Uuid::parse_str("937caecb-a111-4000-8000-000000000001").unwrap();
+        let id_b = Uuid::parse_str("937caecb-a222-4000-8000-000000000002").unwrap();
+        let id_deadbeef = Uuid::parse_str("deadbeef-0000-4000-8000-000000000003").unwrap();
+
+        let s_a = create_snippet(
+            &library,
+            &CreateOptions {
+                id: Some(id_a),
+                title: "Shared".to_owned(),
+                folder: Some("FolderA".to_owned()),
+                language: "rust".to_owned(),
+                content: "fn a() {}\n".to_owned(),
+                ..CreateOptions::default()
+            },
+        )
+        .unwrap();
+        let s_b = create_snippet(
+            &library,
+            &CreateOptions {
+                id: Some(id_b),
+                title: "Shared".to_owned(),
+                folder: Some("FolderB".to_owned()),
+                language: "bash".to_owned(),
+                content: "echo b\n".to_owned(),
+                ..CreateOptions::default()
+            },
+        )
+        .unwrap();
+        let s_deadbeef = create_snippet(
+            &library,
+            &CreateOptions {
+                id: Some(id_deadbeef),
+                title: "Literal#Title".to_owned(),
+                folder: Some("Deep/Nested".to_owned()),
+                language: "text".to_owned(),
+                content: "first frag\n".to_owned(),
+                ..CreateOptions::default()
+            },
+        )
+        .unwrap();
+        crate::service::add_fragment(
+            &library,
+            &s_deadbeef.id.to_string(),
+            &crate::service::FragmentAddOptions {
+                title: "Frag2".to_owned(),
+                language: "text".to_owned(),
+                content: "second frag\n".to_owned(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let s_hash_title = create_snippet(
+            &library,
+            &CreateOptions {
+                title: "deadbeef#2".to_owned(),
+                language: "text".to_owned(),
+                content: "literal hash title\n".to_owned(),
+                ..CreateOptions::default()
+            },
+        )
+        .unwrap();
+        let mut extra_other = None;
+        for index in 0..16 {
+            let item = create_snippet(
+                &library,
+                &CreateOptions {
+                    title: format!("Filler-{index:02}"),
+                    folder: Some("Filler".to_owned()),
+                    content: format!("filler {index}\n"),
+                    ..CreateOptions::default()
+                },
+            )
+            .unwrap();
+            if index == 7 {
+                extra_other = Some(item);
+            }
+        }
+        let other = extra_other.unwrap();
+
+        let catalog = library.scan().unwrap();
+        thread::sleep(Duration::from_millis(15));
+        assert!(load_metadata_only(&library).unwrap().is_some());
+
+        // 1. Full UUID (hyphenated and simple)
+        assert_eq!(library.resolve_one(&id_a.to_string()).unwrap().id, id_a);
+        assert_eq!(
+            library.resolve_one(&id_b.simple().to_string()).unwrap().id,
+            id_b
+        );
+
+        // 2. 8-char and shared 10-char UUID prefix + citation
+        assert_eq!(library.resolve_one("deadbeef").unwrap().id, id_deadbeef);
+        let (resolved_a, cit_a) = library.resolve_one_with_citation("937caecba1").unwrap();
+        assert_eq!(resolved_a.id, id_a);
+        assert_eq!(cit_a, "937caecba1");
+        assert_eq!(cit_a, catalog.citation_prefix(id_a));
+
+        // 3. Package path (with and without `snippets/` prefix)
+        let rel_b = s_b
+            .package_path
+            .strip_prefix(library.snippets_dir())
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        assert_eq!(library.resolve_one(&rel_b).unwrap().id, id_b);
+        assert_eq!(
+            library
+                .resolve_one(&format!("snippets/{rel_b}"))
+                .unwrap()
+                .id,
+            id_b
+        );
+
+        // 4. Exact title & folder/title
+        assert_eq!(
+            library.resolve_one("Literal#Title").unwrap().id,
+            id_deadbeef
+        );
+        assert_eq!(library.resolve_one("FolderA/Shared").unwrap().id, id_a);
+        assert_eq!(
+            library.resolve_one("Deep/Nested/Literal#Title").unwrap().id,
+            id_deadbeef
+        );
+
+        // 5. `#n` citation vs literal title with `#`
+        let (cited_snip, cited_frag, cit_dead) =
+            library.resolve_one_citation("deadbeef#2").unwrap();
+        assert_eq!(cited_snip.id, s_hash_title.id);
+        assert_eq!(cited_frag, None);
+        assert_eq!(cit_dead, catalog.citation_prefix(s_hash_title.id));
+
+        let (cited_snip, cited_frag, cit_prefix) =
+            library.resolve_one_citation("937caecba1#1").unwrap();
+        assert_eq!(cited_snip.id, id_a);
+        assert_eq!(cited_frag.as_deref(), Some("1"));
+        assert_eq!(cit_prefix, "937caecba1");
+
+        let err_whole = library.resolve_one("937caecba1#1").unwrap_err();
+        assert_eq!(err_whole.kind, ErrorKind::Usage);
+        assert!(err_whole.message.contains("whole snippet"));
+
+        let err_twice = library
+            .resolve_one_with_fragment("937caecba1#1", Some("1"))
+            .unwrap_err();
+        assert_eq!(err_twice.kind, ErrorKind::Usage);
+
+        // 6. Ambiguous title produces byte-identical error & hint
+        let expected_ambig = library.resolve_snippet(&catalog, "Shared").unwrap_err();
+        let actual_ambig = library.resolve_one("Shared").unwrap_err();
+        assert_eq!(actual_ambig.kind, expected_ambig.kind);
+        assert_eq!(actual_ambig.message, expected_ambig.message);
+        assert_eq!(actual_ambig.hint, expected_ambig.hint);
+
+        // 7. Non-existent selector
+        let expected_missing = library
+            .resolve_snippet(&catalog, "DoesNotExist")
+            .unwrap_err();
+        let actual_missing = library.resolve_one("DoesNotExist").unwrap_err();
+        assert_eq!(actual_missing.kind, expected_missing.kind);
+        assert_eq!(actual_missing.message, expected_missing.message);
+        assert_eq!(actual_missing.hint, expected_missing.hint);
+
+        // 8. External edit to target snippet's content with warm cache
+        fs::write(&s_a.loaded_fragments[0].absolute_path, "fn a_v2() {}\n").unwrap();
+        let loaded_a = library.resolve_one("FolderA/Shared").unwrap();
+        assert_eq!(loaded_a.loaded_fragments[0].content, "fn a_v2() {}\n");
+        assert_ne!(loaded_a.fingerprint, s_a.fingerprint);
+
+        // 9. External edit to a DIFFERENT snippet's title in snippet.toml
+        let _ = library.scan().unwrap();
+        thread::sleep(Duration::from_millis(15));
+        let other_manifest = other.package_path.join("snippet.toml");
+        let retitled_toml = fs::read_to_string(&other_manifest)
+            .unwrap()
+            .replace("title = \"Filler-07\"", "title = \"ExternallyRenamed07\"");
+        fs::write(&other_manifest, retitled_toml).unwrap();
+        assert_eq!(
+            library.resolve_one("ExternallyRenamed07").unwrap().id,
+            other.id
+        );
+        assert_eq!(
+            library.resolve_one("Filler-07").unwrap_err().kind,
+            ErrorKind::NotFound
+        );
+
+        // 10. Hand-editing UUID inside snippet.toml falls back cleanly.
+        let _ = library.scan().unwrap();
+        thread::sleep(Duration::from_millis(15));
+        let edited_uuid = Uuid::parse_str("feedface-0000-4000-8000-000000000099").unwrap();
+        let mutated_toml = fs::read_to_string(&other_manifest)
+            .unwrap()
+            .replace(&other.id.to_string(), &edited_uuid.to_string());
+        fs::write(&other_manifest, mutated_toml).unwrap();
+        assert_eq!(
+            library.resolve_one(&edited_uuid.to_string()).unwrap().id,
+            edited_uuid
+        );
+        assert_eq!(
+            library.resolve_one(&other.id.to_string()).unwrap_err().kind,
+            ErrorKind::NotFound
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_one_rejects_injected_symlink_in_target_package_with_warm_cache() {
+        use std::os::unix::fs::symlink;
+
+        let temporary = tempfile::tempdir().unwrap();
+        let library = Library::init(&temporary.path().join("ResolveSym.sniplib"), None).unwrap();
+        let target = create_snippet(
+            &library,
+            &CreateOptions {
+                title: "SymlinkTarget".to_owned(),
+                folder: Some("Sec".to_owned()),
+                content: "echo ok\n".to_owned(),
+                ..CreateOptions::default()
+            },
+        )
+        .unwrap();
+
+        let _ = library.scan().unwrap();
+        thread::sleep(Duration::from_millis(15));
+        assert!(load_metadata_only(&library).unwrap().is_some());
+
+        let evil = target.package_path.join("attachments/evil");
+        symlink("/etc/hosts", &evil).unwrap();
+        assert_eq!(
+            library
+                .resolve_one(&target.id.to_string())
+                .unwrap_err()
+                .kind,
+            ErrorKind::Validation
+        );
+        assert_eq!(
+            library.resolve_one("SymlinkTarget").unwrap_err().kind,
+            ErrorKind::Validation
+        );
+    }
+
+    #[test]
+    fn immediate_write_read_consistency_without_sleep() {
+        let temporary = tempfile::tempdir().unwrap();
+        let library = Library::init(&temporary.path().join("Immediate.sniplib"), None).unwrap();
+
+        let seed = create_snippet(
+            &library,
+            &CreateOptions {
+                title: "Seed".to_owned(),
+                content: "seed\n".to_owned(),
+                ..CreateOptions::default()
+            },
+        )
+        .unwrap();
+        let _ = library.scan().unwrap();
+
+        // create -> immediate resolve_one
+        let created = create_snippet(
+            &library,
+            &CreateOptions {
+                title: "FreshlyCreated".to_owned(),
+                folder: Some("NewDir".to_owned()),
+                content: "fresh\n".to_owned(),
+                ..CreateOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            library.resolve_one("FreshlyCreated").unwrap().id,
+            created.id
+        );
+        assert_eq!(
+            library.resolve_one(&created.id.to_string()).unwrap().id,
+            created.id
+        );
+
+        // Re-warm and edit content -> immediate resolve_one
+        let _ = library.scan().unwrap();
+        let (edited, _) = crate::service::edit_snippet(
+            &library,
+            "FreshlyCreated",
+            &crate::service::EditOptions {
+                content: Some("updated body\n".to_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let got = library.resolve_one("FreshlyCreated").unwrap();
+        assert_eq!(got.loaded_fragments[0].content, "updated body\n");
+        assert_eq!(got.fingerprint, edited.fingerprint);
+
+        // Re-warm and edit title -> immediate resolve_one(new_title) & NotFound(old_title)
+        let _ = library.scan().unwrap();
+        crate::service::edit_snippet(
+            &library,
+            &created.id.to_string(),
+            &crate::service::EditOptions {
+                title: Some("RenamedTitle".to_owned()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(library.resolve_one("RenamedTitle").unwrap().id, created.id);
+        assert_eq!(
+            library.resolve_one("FreshlyCreated").unwrap_err().kind,
+            ErrorKind::NotFound
+        );
+
+        // Re-warm and delete -> immediate resolve_one returns NotFound
+        let _ = library.scan().unwrap();
+        delete_snippet(&library, &seed.id.to_string(), None, false).unwrap();
+        assert_eq!(
+            library.resolve_one("Seed").unwrap_err().kind,
+            ErrorKind::NotFound
+        );
+        assert_eq!(
+            library.resolve_one(&seed.id.to_string()).unwrap_err().kind,
+            ErrorKind::NotFound
+        );
+    }
+
+    #[test]
+    fn search_brief_cached_matches_memory_index_across_queries_and_filters() {
+        use crate::domain::FolderFilter;
+        use crate::search::{MemoryIndex, SearchQuery};
+
+        let temporary = tempfile::tempdir().unwrap();
+        let library = Library::init(&temporary.path().join("BriefSearch.sniplib"), None).unwrap();
+
+        let shared_a = Uuid::parse_str("abcdef01-1111-4000-8000-000000000001").unwrap();
+        let shared_b = Uuid::parse_str("abcdef01-2222-4000-8000-000000000002").unwrap();
+
+        create_snippet(
+            &library,
+            &CreateOptions {
+                id: Some(shared_a),
+                title: "Kube Rollout".to_owned(),
+                folder: Some("Ops/K8s".to_owned()),
+                tags: vec!["k8s".to_owned(), "deploy".to_owned()],
+                language: "bash".to_owned(),
+                content: "kubectl rollout status deploy/web\n".to_owned(),
+                readme: Some("Run kubectl carefully\n".to_owned()),
+                ..CreateOptions::default()
+            },
+        )
+        .unwrap();
+        create_snippet(
+            &library,
+            &CreateOptions {
+                id: Some(shared_b),
+                title: "Übersicht Script".to_owned(),
+                folder: Some("Ops/Misc".to_owned()),
+                tags: vec!["ops".to_owned()],
+                language: "bash".to_owned(),
+                content: "echo kubectl café\n".to_owned(),
+                note: Some("kubectl note line\n".to_owned()),
+                ..CreateOptions::default()
+            },
+        )
+        .unwrap();
+        for index in 0..24 {
+            create_snippet(
+                &library,
+                &CreateOptions {
+                    title: format!("Generic-{index:02}"),
+                    folder: Some(if index % 2 == 0 { "Dev" } else { "Ops/K8s" }.to_owned()),
+                    tags: vec![if index % 3 == 0 { "rust" } else { "misc" }.to_owned()],
+                    language: "rust".to_owned(),
+                    content: format!("fn generic_{index}() {{ let x = {index}; }}\n"),
+                    ..CreateOptions::default()
+                },
+            )
+            .unwrap();
+        }
+
+        let catalog = Arc::new(library.scan().unwrap());
+        thread::sleep(Duration::from_millis(15));
+        assert!(load_metadata_only(&library).unwrap().is_some());
+
+        let index = MemoryIndex::new(Arc::clone(&catalog));
+        let queries = vec![
+            (SearchQuery::new("kubectl", false).unwrap(), None),
+            (SearchQuery::new("kubectl", false).unwrap(), Some(1)),
+            (
+                SearchQuery::new("kubectl", false)
+                    .unwrap()
+                    .folder(Some(FolderFilter::exact("Ops/K8s"))),
+                None,
+            ),
+            (
+                SearchQuery::new("kubectl", false)
+                    .unwrap()
+                    .tag(Some("deploy")),
+                None,
+            ),
+            (SearchQuery::new("café", false).unwrap(), None),
+            (
+                SearchQuery::new("xyznonexistenttoken", false).unwrap(),
+                None,
+            ),
+            (SearchQuery::new("generic_15", false).unwrap(), None),
+        ];
+
+        for (query, limit) in &queries {
+            let expected = serde_json::to_value(index.search_brief(query, *limit)).unwrap();
+            let actual_via_public =
+                serde_json::to_value(crate::search::search_brief(&library, query, *limit).unwrap())
+                    .unwrap();
+            assert_eq!(actual_via_public, expected);
+            if query.ascii_trigram_needle().is_some() {
+                let actual_cached = search_brief_cached(&library, query, *limit)
+                    .unwrap()
+                    .expect("ASCII trigram query should use selective-blob cache");
+                assert_eq!(serde_json::to_value(actual_cached).unwrap(), expected);
+            } else {
+                assert!(
+                    search_brief_cached(&library, query, *limit)
+                        .unwrap()
+                        .is_none()
+                );
+            }
+        }
+
+        // Verify short (<3 chars) and regex queries fall back cleanly and match parity.
+        let short_q = SearchQuery::new("x", false).unwrap();
+        assert!(
+            search_brief_cached(&library, &short_q, None)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            serde_json::to_value(crate::search::search_brief(&library, &short_q, None).unwrap())
+                .unwrap(),
+            serde_json::to_value(index.search_brief(&short_q, None)).unwrap()
+        );
+
+        // Verify selective-blob read skips unrelated Section 3 blobs:
+        // corrupt a byte inside package 0's ("Generic-00") content blob in Section 3.
+        let meta = load_metadata_only(&library).unwrap().unwrap();
+        assert_eq!(meta.meta.packages[0].manifest.title, "Generic-00");
+        let corrupt_pos =
+            usize::try_from(meta.content_offset + meta.meta.packages[0].content_blob_offset + 5)
+                .unwrap();
+        let path = cache_file_path(&library);
+        let saved_cache = fs::read(&path).unwrap();
+        let mut modified_cache = saved_cache.clone();
+        modified_cache[corrupt_pos] ^= 0x55;
+        fs::write(&path, &modified_cache).unwrap();
+
+        let miss_q = SearchQuery::new("xyznonexistenttoken", false).unwrap();
+        assert_eq!(
+            search_brief_cached(&library, &miss_q, None)
+                .unwrap()
+                .unwrap()
+                .total,
+            0
+        );
+        let rare_q = SearchQuery::new("generic_15", false).unwrap();
+        let rare_cached = search_brief_cached(&library, &rare_q, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(rare_cached).unwrap(),
+            serde_json::to_value(index.search_brief(&rare_q, None)).unwrap()
+        );
+        fs::write(&path, &saved_cache).unwrap();
+    }
+
+    #[test]
+    fn doctor_repair_removes_corrupt_cache_and_keeps_valid_cache() {
+        let temporary = tempfile::tempdir().unwrap();
+        let library = Library::init(&temporary.path().join("DoctorCache.sniplib"), None).unwrap();
+        create_snippet(
+            &library,
+            &CreateOptions {
+                title: "DoctorTarget".to_owned(),
+                content: "echo ok\n".to_owned(),
+                ..CreateOptions::default()
+            },
+        )
+        .unwrap();
+
+        let _ = library.scan().unwrap();
+        let path = cache_file_path(&library);
+        let valid_bytes = fs::read(&path).unwrap();
+
+        // Healthy cache stays untouched on doctor --repair, with no spurious repaired lines.
+        let healthy = crate::service::doctor(&library, true);
+        assert!(healthy.ok);
+        assert!(healthy.repaired.is_empty());
+        assert!(path.exists());
+
+        // Corrupt cache: doctor(..., false) does not remove it; doctor(..., true) removes it cleanly.
+        let mut corrupt = valid_bytes.clone();
+        let last = corrupt.len() - 1;
+        corrupt[last] ^= 0xFF;
+        fs::write(&path, &corrupt).unwrap();
+
+        let check_only = crate::service::doctor(&library, false);
+        assert!(check_only.ok);
+        assert!(path.exists());
+
+        let repaired = crate::service::doctor(&library, true);
+        assert!(repaired.ok);
+        assert!(repaired.repaired.is_empty());
+        assert!(!path.exists());
     }
 }

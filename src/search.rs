@@ -367,6 +367,271 @@ impl<'a> SearchQuery<'a> {
     fn wants(&self, field: SearchField) -> bool {
         self.fields.is_empty() || self.fields.contains(&field)
     }
+
+    pub(crate) fn ascii_trigram_needle(&self) -> Option<&[u8]> {
+        let Matcher::Substring(sub) = &self.matcher else {
+            return None;
+        };
+        if !sub.is_ascii {
+            return None;
+        }
+        let bytes = sub.needle_lower.as_bytes();
+        if bytes.len() < 3 || bytes.iter().any(|&byte| byte == b'\n' || byte == b'\r') {
+            return None;
+        }
+        Some(bytes)
+    }
+
+    pub(crate) fn matches_filters(&self, folder: &str, tags: &[String]) -> bool {
+        if self.folder.is_some_and(|filter| !filter.matches(folder)) {
+            return false;
+        }
+        if self.tag.is_some_and(|tag| {
+            !tags
+                .iter()
+                .any(|candidate| candidate.eq_ignore_ascii_case(tag))
+        }) {
+            return false;
+        }
+        true
+    }
+}
+
+/// Evaluates `query` in brief shape against `library`, using the selective-blob
+/// trigram index cache when eligible and falling back to a full scan otherwise.
+pub fn search_brief(
+    library: &crate::Library,
+    query: &SearchQuery<'_>,
+    limit: Option<usize>,
+) -> Result<BriefSearch> {
+    if let Some(brief) = crate::cache::search_brief_cached(library, query, limit)? {
+        return Ok(brief);
+    }
+    let catalog = Arc::new(library.scan()?);
+    Ok(MemoryIndex::new(catalog).search_brief(query, limit))
+}
+
+struct PendingBriefHit<'a> {
+    snippet: &'a Snippet,
+    catalog_pos: usize,
+    best_score: u32,
+    best_line: Option<usize>,
+    best_excerpt: Cow<'a, str>,
+    fields_mask: [bool; 5],
+    matched_fragments: Vec<MatchedFragment>,
+}
+
+fn evaluate_brief_hit<'a>(
+    catalog_pos: usize,
+    snippet: &'a Snippet,
+    query: &SearchQuery<'_>,
+) -> Option<PendingBriefHit<'a>> {
+    let want_title = query.wants(SearchField::Title);
+    let want_tag = query.wants(SearchField::Tag);
+    let want_readme = query.wants(SearchField::Readme);
+    let want_note = query.wants(SearchField::Note);
+    let want_content = query.wants(SearchField::Content);
+
+    let mut fields_mask = [false; 5];
+    let mut best_score = 0u32;
+    let mut best_line: Option<usize> = None;
+    let mut best_excerpt: Option<Cow<'_, str>> = None;
+    let mut matched_fragments = Vec::new();
+
+    if want_title && query.matcher.is_match(&snippet.title) {
+        fields_mask[0] = true;
+        best_score = if query.matcher.is_exact(&snippet.title) {
+            100
+        } else {
+            80
+        };
+        best_excerpt = Some(Cow::Borrowed(snippet.title.as_str()));
+    }
+
+    if want_tag
+        && let Some(tag) = snippet
+            .tags
+            .iter()
+            .find(|candidate| query.matcher.is_match(candidate))
+    {
+        fields_mask[1] = true;
+        if best_score < 65 {
+            best_score = 65;
+            best_line = None;
+            best_excerpt = Some(Cow::Owned(format!("tag: {tag}")));
+        }
+    }
+
+    if want_readme && let Some(readme) = &snippet.readme {
+        let mut first_hit: Option<(usize, &str)> = None;
+        query
+            .matcher
+            .visit_matching_lines(readme, |line_number, line| {
+                first_hit = Some((line_number, line.trim()));
+                ControlFlow::Break(())
+            });
+        if let Some((line_number, excerpt)) = first_hit {
+            fields_mask[2] = true;
+            if best_score < 50 {
+                best_score = 50;
+                best_line = Some(line_number);
+                best_excerpt = Some(Cow::Borrowed(excerpt));
+            }
+        }
+    }
+
+    if want_note || want_content {
+        for (frag_idx, fragment) in snippet.loaded_fragments.iter().enumerate() {
+            let mut content_lines = Vec::new();
+            if want_content {
+                query
+                    .matcher
+                    .visit_matching_lines(&fragment.content, |line_number, line| {
+                        if content_lines.is_empty() {
+                            fields_mask[4] = true;
+                            if best_score < 40
+                                || (best_score == 40
+                                    && best_line.is_none_or(|best| line_number < best))
+                            {
+                                best_score = 40;
+                                best_line = Some(line_number);
+                                best_excerpt = Some(Cow::Borrowed(line.trim()));
+                            }
+                        }
+                        content_lines.push(line_number);
+                        if content_lines.len() >= LINES_PER_FRAGMENT {
+                            ControlFlow::Break(())
+                        } else {
+                            ControlFlow::Continue(())
+                        }
+                    });
+            }
+
+            let mut note_matched = false;
+            if want_note && let Some(note) = &fragment.note_content {
+                query
+                    .matcher
+                    .visit_matching_lines(note, |line_number, line| {
+                        note_matched = true;
+                        fields_mask[3] = true;
+                        if best_score < 45
+                            || (best_score == 45 && best_line.is_none_or(|best| line_number < best))
+                        {
+                            best_score = 45;
+                            best_line = Some(line_number);
+                            best_excerpt = Some(Cow::Borrowed(line.trim()));
+                        }
+                        ControlFlow::Break(())
+                    });
+            }
+
+            if !content_lines.is_empty() || note_matched {
+                matched_fragments.push(MatchedFragment {
+                    index: frag_idx + 1,
+                    lines: content_lines,
+                });
+            }
+        }
+    }
+
+    let best_excerpt = best_excerpt?;
+    Some(PendingBriefHit {
+        snippet,
+        catalog_pos,
+        best_score,
+        best_line,
+        best_excerpt,
+        fields_mask,
+        matched_fragments,
+    })
+}
+
+fn finalize_brief_search(
+    mut pending: Vec<PendingBriefHit<'_>>,
+    limit: Option<usize>,
+    citation_for: impl Fn(Uuid) -> String,
+) -> BriefSearch {
+    const FIELD_ORDER: [SearchField; 5] = [
+        SearchField::Title,
+        SearchField::Tag,
+        SearchField::Readme,
+        SearchField::Note,
+        SearchField::Content,
+    ];
+
+    let total = pending.len();
+    pending.sort_by(|left, right| {
+        right
+            .best_score
+            .cmp(&left.best_score)
+            .then_with(|| crate::sort::cmp_ignore_case(&left.snippet.title, &right.snippet.title))
+            .then_with(|| left.best_line.cmp(&right.best_line))
+            .then_with(|| left.catalog_pos.cmp(&right.catalog_pos))
+    });
+    if let Some(limit) = limit {
+        pending.truncate(limit);
+    }
+
+    let results = pending
+        .into_iter()
+        .map(|hit| {
+            let snippet = hit.snippet;
+            let mut fields = Vec::with_capacity(5);
+            for (index, &matched) in hit.fields_mask.iter().enumerate() {
+                if matched {
+                    fields.push(FIELD_ORDER[index]);
+                }
+            }
+            let excerpt = if hit.best_excerpt.len() <= EXCERPT_CHARS
+                && hit.best_excerpt.as_ref() == snippet.title
+            {
+                None
+            } else {
+                let truncated = hit
+                    .best_excerpt
+                    .chars()
+                    .take(EXCERPT_CHARS)
+                    .collect::<String>();
+                (truncated != snippet.title).then_some(truncated)
+            };
+            BriefHit {
+                id: snippet.id,
+                citation: citation_for(snippet.id),
+                title: snippet.title.clone(),
+                folder: snippet.folder.clone(),
+                tags: snippet.tags.clone(),
+                languages: snippet.languages(),
+                fragments: snippet.loaded_fragments.len(),
+                bytes: snippet.content_bytes(),
+                fingerprint: snippet.fingerprint.short().to_owned(),
+                modified_at: timestamp_seconds(snippet.modified_at.as_deref()),
+                fields,
+                matched_fragments: hit.matched_fragments,
+                excerpt,
+            }
+        })
+        .collect();
+
+    BriefSearch { total, results }
+}
+
+pub(crate) fn search_brief_candidates(
+    candidates: &[(usize, Snippet)],
+    sorted_ids: &[u128],
+    query: &SearchQuery<'_>,
+    limit: Option<usize>,
+) -> BriefSearch {
+    let mut pending = Vec::new();
+    for (catalog_pos, snippet) in candidates {
+        if matches_query_filters(snippet, query)
+            && let Some(hit) = evaluate_brief_hit(*catalog_pos, snippet, query)
+        {
+            pending.push(hit);
+        }
+    }
+    finalize_brief_search(pending, limit, |id| {
+        crate::domain::citation_prefix_from_sorted_ids(sorted_ids, id)
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -437,206 +702,13 @@ impl MemoryIndex {
     /// `total`, matching `brief(self.search(&query), self.catalog(), limit)`
     /// when `query` has no row limit.
     pub fn search_brief(&self, query: &SearchQuery<'_>, limit: Option<usize>) -> BriefSearch {
-        struct PendingBriefHit<'a> {
-            snippet: &'a Snippet,
-            catalog_pos: usize,
-            best_score: u32,
-            best_line: Option<usize>,
-            best_excerpt: Cow<'a, str>,
-            fields_mask: [bool; 5],
-            matched_fragments: Vec<MatchedFragment>,
-        }
-
-        const FIELD_ORDER: [SearchField; 5] = [
-            SearchField::Title,
-            SearchField::Tag,
-            SearchField::Readme,
-            SearchField::Note,
-            SearchField::Content,
-        ];
-
-        let mut pending: Vec<PendingBriefHit<'_>> = Vec::new();
-        let want_title = query.wants(SearchField::Title);
-        let want_tag = query.wants(SearchField::Tag);
-        let want_readme = query.wants(SearchField::Readme);
-        let want_note = query.wants(SearchField::Note);
-        let want_content = query.wants(SearchField::Content);
-
+        let mut pending = Vec::new();
         self.visit_candidates(query, |catalog_pos, snippet| {
-            let mut fields_mask = [false; 5];
-            let mut best_score = 0u32;
-            let mut best_line: Option<usize> = None;
-            let mut best_excerpt: Option<Cow<'_, str>> = None;
-            let mut matched_fragments = Vec::new();
-
-            if want_title && query.matcher.is_match(&snippet.title) {
-                fields_mask[0] = true;
-                best_score = if query.matcher.is_exact(&snippet.title) {
-                    100
-                } else {
-                    80
-                };
-                best_excerpt = Some(Cow::Borrowed(snippet.title.as_str()));
+            if let Some(hit) = evaluate_brief_hit(catalog_pos, snippet, query) {
+                pending.push(hit);
             }
-
-            if want_tag
-                && let Some(tag) = snippet
-                    .tags
-                    .iter()
-                    .find(|candidate| query.matcher.is_match(candidate))
-            {
-                fields_mask[1] = true;
-                if best_score < 65 {
-                    best_score = 65;
-                    best_line = None;
-                    best_excerpt = Some(Cow::Owned(format!("tag: {tag}")));
-                }
-            }
-
-            if want_readme && let Some(readme) = &snippet.readme {
-                let mut first_hit: Option<(usize, &str)> = None;
-                query
-                    .matcher
-                    .visit_matching_lines(readme, |line_number, line| {
-                        first_hit = Some((line_number, line.trim()));
-                        ControlFlow::Break(())
-                    });
-                if let Some((line_number, excerpt)) = first_hit {
-                    fields_mask[2] = true;
-                    if best_score < 50 {
-                        best_score = 50;
-                        best_line = Some(line_number);
-                        best_excerpt = Some(Cow::Borrowed(excerpt));
-                    }
-                }
-            }
-
-            if want_note || want_content {
-                for (frag_idx, fragment) in snippet.loaded_fragments.iter().enumerate() {
-                    let mut content_lines = Vec::new();
-                    if want_content {
-                        query.matcher.visit_matching_lines(
-                            &fragment.content,
-                            |line_number, line| {
-                                if content_lines.is_empty() {
-                                    fields_mask[4] = true;
-                                    if best_score < 40
-                                        || (best_score == 40
-                                            && best_line.is_none_or(|best| line_number < best))
-                                    {
-                                        best_score = 40;
-                                        best_line = Some(line_number);
-                                        best_excerpt = Some(Cow::Borrowed(line.trim()));
-                                    }
-                                }
-                                content_lines.push(line_number);
-                                if content_lines.len() >= LINES_PER_FRAGMENT {
-                                    ControlFlow::Break(())
-                                } else {
-                                    ControlFlow::Continue(())
-                                }
-                            },
-                        );
-                    }
-
-                    let mut note_matched = false;
-                    if want_note && let Some(note) = &fragment.note_content {
-                        query
-                            .matcher
-                            .visit_matching_lines(note, |line_number, line| {
-                                note_matched = true;
-                                fields_mask[3] = true;
-                                if best_score < 45
-                                    || (best_score == 45
-                                        && best_line.is_none_or(|best| line_number < best))
-                                {
-                                    best_score = 45;
-                                    best_line = Some(line_number);
-                                    best_excerpt = Some(Cow::Borrowed(line.trim()));
-                                }
-                                ControlFlow::Break(())
-                            });
-                    }
-
-                    if !content_lines.is_empty() || note_matched {
-                        matched_fragments.push(MatchedFragment {
-                            index: frag_idx + 1,
-                            lines: content_lines,
-                        });
-                    }
-                }
-            }
-
-            let Some(best_excerpt) = best_excerpt else {
-                return;
-            };
-            pending.push(PendingBriefHit {
-                snippet,
-                catalog_pos,
-                best_score,
-                best_line,
-                best_excerpt,
-                fields_mask,
-                matched_fragments,
-            });
         });
-
-        let total = pending.len();
-        pending.sort_by(|left, right| {
-            right
-                .best_score
-                .cmp(&left.best_score)
-                .then_with(|| {
-                    crate::sort::cmp_ignore_case(&left.snippet.title, &right.snippet.title)
-                })
-                .then_with(|| left.best_line.cmp(&right.best_line))
-                .then_with(|| left.catalog_pos.cmp(&right.catalog_pos))
-        });
-        if let Some(limit) = limit {
-            pending.truncate(limit);
-        }
-
-        let results = pending
-            .into_iter()
-            .map(|hit| {
-                let snippet = hit.snippet;
-                let mut fields = Vec::with_capacity(5);
-                for (index, &matched) in hit.fields_mask.iter().enumerate() {
-                    if matched {
-                        fields.push(FIELD_ORDER[index]);
-                    }
-                }
-                let excerpt = if hit.best_excerpt.len() <= EXCERPT_CHARS
-                    && hit.best_excerpt.as_ref() == snippet.title
-                {
-                    None
-                } else {
-                    let truncated = hit
-                        .best_excerpt
-                        .chars()
-                        .take(EXCERPT_CHARS)
-                        .collect::<String>();
-                    (truncated != snippet.title).then_some(truncated)
-                };
-                BriefHit {
-                    id: snippet.id,
-                    citation: self.catalog.citation_prefix(snippet.id),
-                    title: snippet.title.clone(),
-                    folder: snippet.folder.clone(),
-                    tags: snippet.tags.clone(),
-                    languages: snippet.languages(),
-                    fragments: snippet.loaded_fragments.len(),
-                    bytes: snippet.content_bytes(),
-                    fingerprint: snippet.fingerprint.short().to_owned(),
-                    modified_at: timestamp_seconds(snippet.modified_at.as_deref()),
-                    fields,
-                    matched_fragments: hit.matched_fragments,
-                    excerpt,
-                }
-            })
-            .collect();
-
-        BriefSearch { total, results }
+        finalize_brief_search(pending, limit, |id| self.catalog.citation_prefix(id))
     }
 
     /// Evaluates allowed snippets and returns the single highest-scoring
@@ -798,21 +870,7 @@ fn best_fragment_line_match<'a>(
 }
 
 fn matches_query_filters(snippet: &Snippet, query: &SearchQuery<'_>) -> bool {
-    if query
-        .folder
-        .is_some_and(|folder| !folder.matches(&snippet.folder))
-    {
-        return false;
-    }
-    if query.tag.is_some_and(|tag| {
-        !snippet
-            .tags
-            .iter()
-            .any(|candidate| candidate.eq_ignore_ascii_case(tag))
-    }) {
-        return false;
-    }
-    true
+    query.matches_filters(&snippet.folder, &snippet.tags)
 }
 
 impl SearchIndex for MemoryIndex {

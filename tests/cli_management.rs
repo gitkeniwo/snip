@@ -1268,3 +1268,145 @@ fn if_hash_accepts_a_prefix_of_at_least_sixteen_characters() {
     let new_full = updated["snippet"]["fingerprint"].as_str().unwrap();
     assert!(edit(new_full, "Third").status.success());
 }
+
+#[test]
+fn cold_and_warm_cache_cli_outputs_are_byte_identical() {
+    let temporary = tempfile::tempdir().unwrap();
+    let library = temporary.path().join("Parity.sniplib");
+    json(&library, &["init", library.to_str().unwrap()]);
+
+    let created = json(
+        &library,
+        &[
+            "create",
+            "--title",
+            "Docker Compose",
+            "--folder",
+            "Ops/Container",
+            "--tag",
+            "docker",
+            "--tag",
+            "ops",
+            "--language",
+            "yaml",
+            "--content",
+            "services:\n  web:\n    image: nginx\n",
+            "--readme",
+            "# Docker\n",
+            "--pin",
+        ],
+    );
+    let first_id = snippet_id(&created);
+    json(
+        &library,
+        &[
+            "fragment",
+            "add",
+            &first_id,
+            "--title",
+            "Healthcheck",
+            "--language",
+            "bash",
+            "--content",
+            "curl -sf localhost\n",
+        ],
+    );
+    json(
+        &library,
+        &[
+            "create",
+            "--title",
+            "Alpha Helper",
+            "--folder",
+            "Dev/Rust",
+            "--tag",
+            "rust",
+            "--language",
+            "rust",
+            "--content",
+            "fn alpha() {}\n",
+        ],
+    );
+    json(
+        &library,
+        &[
+            "create",
+            "--title",
+            "Übersicht Note",
+            "--tag",
+            "ops",
+            "--language",
+            "text",
+            "--content",
+            "nginx helper café\n",
+        ],
+    );
+
+    let cache_file = library.join(".snip/cache/catalog.v1.bin");
+    let run_raw = |mode: Option<&str>, args: &[&str]| -> Vec<u8> {
+        let mut cmd = Command::cargo_bin("snip").unwrap();
+        cmd.arg("--library").arg(&library);
+        if let Some(mode) = mode {
+            cmd.args(["--output", mode]);
+        }
+        let out = cmd.args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "snip {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+
+    // Capture citation from initial listing.
+    let list_rows = json(&library, &["list", "--brief"]);
+    let first_cit = list_rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == first_id)
+        .unwrap()["citation"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let cited_frag = format!("{first_cit}#2");
+
+    let cases: Vec<(Option<&str>, Vec<&str>)> = vec![
+        (None, vec!["info"]),
+        (Some("json"), vec!["info"]),
+        (None, vec!["list"]),
+        (Some("json"), vec!["list"]),
+        (Some("json"), vec!["list", "--brief"]),
+        (Some("json"), vec!["list", "--sort", "title"]),
+        (Some("json"), vec!["list", "--sort", "created"]),
+        (Some("json"), vec!["list", "--sort", "modified"]),
+        (
+            Some("json"),
+            vec!["list", "--folder", "Ops", "--tag", "ops"],
+        ),
+        (None, vec!["search", "nginx", "--brief"]),
+        (Some("json"), vec!["search", "nginx", "--brief"]),
+        (
+            Some("json"),
+            vec!["search", "nginx", "--brief", "--limit", "1"],
+        ),
+        (None, vec!["show", &cited_frag]),
+        (Some("json"), vec!["show", &cited_frag]),
+        (Some("json"), vec!["show", &cited_frag, "--outline"]),
+        (None, vec!["cat", &cited_frag]),
+        (None, vec!["path", &cited_frag]),
+    ];
+
+    for (mode, args) in &cases {
+        let _ = fs::remove_file(&cache_file);
+        let cold = run_raw(*mode, args);
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        assert!(cache_file.is_file());
+        let warm = run_raw(*mode, args);
+        assert_eq!(
+            warm, cold,
+            "warm output differed from cold output for mode={mode:?} args={args:?}"
+        );
+    }
+}
