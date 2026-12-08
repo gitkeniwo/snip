@@ -731,3 +731,35 @@ fn language_mapping_and_nested_folder_paths_are_stable() {
         Some(&"Parent Folder/child-name".to_owned())
     );
 }
+
+#[test]
+fn multifragment_import_preserves_exact_fragment_and_note_paths_and_keep_files() {
+    let temporary = tempfile::tempdir().unwrap();
+    let source = temporary.path().join("legacy.snippetslablibrary");
+    let destination = temporary.path().join("Imported.sniplib");
+    let (snippet_id, _, _) = legacy_fixture(&source);
+
+    import_snippetslab(&source, &destination, false).unwrap();
+    let library = Library::open(&destination).unwrap();
+    let catalog = library.scan().unwrap();
+    let snippet = library
+        .resolve_snippet(&catalog, &snippet_id.to_string())
+        .unwrap();
+
+    assert_eq!(
+        snippet.loaded_fragments[0].manifest.file,
+        "fragments/001-Imported snippet.sh"
+    );
+    assert_eq!(
+        snippet.loaded_fragments[0].manifest.note.as_deref(),
+        Some("notes/001.md")
+    );
+    assert_eq!(
+        snippet.loaded_fragments[1].manifest.file,
+        "fragments/002-readme.md"
+    );
+    assert_eq!(snippet.loaded_fragments[1].manifest.note, None);
+    // Parent folder has only a subfolder ("Child"), so Parent/.keep stays; Child has a snippet, so Child/.keep is removed.
+    assert!(library.snippets_dir().join("Parent/.keep").exists());
+    assert!(!library.snippets_dir().join("Parent/Child/.keep").exists());
+}

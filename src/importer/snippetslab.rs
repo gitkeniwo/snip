@@ -6,15 +6,23 @@ pub mod types;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use uuid::Uuid;
 
-use crate::domain::{SCHEMA_VERSION, SourceMetadata, TagDefinition, TagRegistry};
+use crate::domain::{
+    FragmentManifest, SCHEMA_VERSION, SnippetManifest, SourceMetadata, TagDefinition, TagRegistry,
+};
 use crate::error::{Result, SnipError};
-use crate::filesystem::Library;
-use crate::service::{CreateOptions, FragmentAddOptions, add_fragment, create_snippet, doctor};
+use crate::filesystem::io::{validate_snippet_manifest, validate_snippet_metadata};
+use crate::filesystem::{
+    Library, fragment_relative_path, normalize_tags, note_relative_path, now_rfc3339, package_name,
+    resolve_managed_path,
+};
+use crate::service::doctor;
+use crate::service::folder_tag::validate_folder;
+use crate::service::helpers::remove_keep_file;
 
 pub use types::ImportReport;
 
@@ -96,7 +104,7 @@ pub fn import_snippetslab(
             &stage,
             destination.file_stem().and_then(|value| value.to_str()),
         )?;
-        let registry = TagRegistry {
+        let mut registry = TagRegistry {
             schema_version: SCHEMA_VERSION,
             tags: tags
                 .iter()
@@ -112,95 +120,187 @@ pub fn import_snippetslab(
                 .collect::<Result<Vec<_>>>()?,
             extra: toml::Table::new(),
         };
-        library.write_tag_registry(&registry)?;
+        let mut known_tags = registry
+            .tags
+            .iter()
+            .map(|tag| tag.name.to_lowercase())
+            .collect::<HashSet<_>>();
+        let mut added_tags = false;
         for folder in folder_paths.values() {
             if !folder.is_empty() {
                 let path = library.snippets_dir().join(folder);
                 fs::create_dir_all(&path)?;
-                crate::filesystem::atomic_write(&path.join(".keep"), b"")?;
+                fs::write(path.join(".keep"), b"")?;
             }
         }
+        let default_part = [LegacyPart {
+            uuid: None,
+            title: Some("Fragment".to_owned()),
+            language: Some("TextLexer".to_owned()),
+            content: String::new(),
+            note: String::new(),
+        }];
         for legacy in &snippets {
-            let first = legacy.parts.first().cloned().unwrap_or(LegacyPart {
-                uuid: None,
-                title: Some("Fragment".to_owned()),
-                language: Some("TextLexer".to_owned()),
-                content: String::new(),
-                note: String::new(),
-            });
-            let original_language = first
-                .language
-                .clone()
-                .unwrap_or_else(|| "TextLexer".to_owned());
-            let language = map_language(&original_language).to_owned();
-            let tags = legacy
+            let title = legacy.title.trim();
+            if title.is_empty() {
+                return Err(SnipError::usage("snippet title cannot be empty"));
+            }
+            let folder_str = legacy
+                .folder_uuid
+                .as_ref()
+                .filter(|uuid| uuid.as_str() != UNCATEGORIZED_UUID)
+                .and_then(|uuid| folder_paths.get(uuid).map(String::as_str))
+                .unwrap_or("");
+            let folder = validate_folder(folder_str)?;
+            let parent = if folder.as_os_str().is_empty() {
+                library.snippets_dir()
+            } else {
+                library.snippets_dir().join(&folder)
+            };
+            fs::create_dir_all(&parent).map_err(|error| {
+                SnipError::io(format!(
+                    "cannot create folder {}: {error}",
+                    parent.display()
+                ))
+            })?;
+            remove_keep_file(&parent);
+
+            let id = parse_uuid(&legacy.uuid, "snippet")?;
+            let package_path = parent.join(package_name(title, id));
+            if package_path.exists() {
+                return Err(SnipError::conflict(format!(
+                    "snippet package already exists: {}",
+                    package_path.display()
+                )));
+            }
+            fs::create_dir_all(package_path.join("fragments"))?;
+            fs::create_dir_all(package_path.join("notes"))?;
+            fs::create_dir_all(package_path.join("attachments"))?;
+
+            let raw_tags = legacy
                 .tag_uuids
                 .iter()
                 .map(|uuid| tag_map.get(uuid).cloned().unwrap_or_else(|| uuid.clone()))
                 .collect::<Vec<_>>();
-            let id = parse_uuid(&legacy.uuid, "snippet")?;
-            let fragment_id = first
-                .uuid
-                .as_deref()
-                .map(|value| parse_uuid(value, "fragment"))
-                .transpose()?
-                .unwrap_or_else(Uuid::new_v4);
-            let snippet = create_snippet(
-                &library,
-                &CreateOptions {
-                    id: Some(id),
-                    fragment_id: Some(fragment_id),
-                    title: legacy.title.clone(),
-                    folder: legacy
-                        .folder_uuid
-                        .as_ref()
-                        .filter(|uuid| uuid.as_str() != UNCATEGORIZED_UUID)
-                        .and_then(|uuid| folder_paths.get(uuid).cloned()),
-                    tags,
-                    language,
-                    source_language: Some(original_language),
-                    fragment_title: first.title.clone(),
-                    content: first.content,
-                    note: (!first.note.is_empty()).then_some(first.note),
-                    readme: None,
-                    pinned: legacy.pinned,
-                    locked: legacy.locked,
-                    created_at: legacy.created.clone(),
-                    source: Some(SourceMetadata {
-                        kind: "snippetslab".to_owned(),
-                        library_id: Some(library_id.clone()),
-                        original_id: Some(legacy.uuid.clone()),
-                        format_version: Some(format_version.clone()),
-                        modified_at: legacy.modified.clone(),
-                        extra: toml::Table::new(),
-                    }),
-                },
-            )?;
-            for part in legacy.parts.iter().skip(1) {
+            let snippet_tags = normalize_tags(&raw_tags)?;
+
+            let parts: &[LegacyPart] = if legacy.parts.is_empty() {
+                &default_part
+            } else {
+                &legacy.parts
+            };
+            let mut fragments = Vec::with_capacity(parts.len());
+            for (pos, part) in parts.iter().enumerate() {
+                let index = pos + 1;
                 let original_language = part
                     .language
                     .clone()
                     .unwrap_or_else(|| "TextLexer".to_owned());
-                add_fragment(
-                    &library,
-                    &snippet.id.to_string(),
-                    &FragmentAddOptions {
-                        id: part
-                            .uuid
-                            .as_deref()
-                            .map(|value| parse_uuid(value, "fragment"))
-                            .transpose()?,
-                        title: part.title.clone().unwrap_or_else(|| "Fragment".to_owned()),
-                        language: map_language(&original_language).to_owned(),
-                        source_language: Some(original_language),
-                        content: part.content.clone(),
-                        note: (!part.note.is_empty()).then_some(part.note.clone()),
-                        if_hash: None,
-                        force: true,
-                    },
+                let mapped_language = map_language(&original_language);
+                let raw_title = part.title.as_deref().unwrap_or("Fragment");
+                let (fragment_file, fragment_title, language) = if index == 1 {
+                    let language = if mapped_language.trim().is_empty() {
+                        "text"
+                    } else {
+                        mapped_language.trim()
+                    };
+                    (
+                        fragment_relative_path(1, title, language),
+                        raw_title.to_owned(),
+                        language.to_owned(),
+                    )
+                } else {
+                    if raw_title.trim().is_empty() || mapped_language.trim().is_empty() {
+                        return Err(SnipError::usage(
+                            "fragment title and language cannot be empty",
+                        ));
+                    }
+                    (
+                        fragment_relative_path(index, raw_title, mapped_language),
+                        raw_title.trim().to_owned(),
+                        mapped_language.trim().to_owned(),
+                    )
+                };
+                let fragment_id = part
+                    .uuid
+                    .as_deref()
+                    .map(|value| parse_uuid(value, "fragment"))
+                    .transpose()?
+                    .unwrap_or_else(Uuid::new_v4);
+                fs::write(
+                    resolve_managed_path(&package_path, &fragment_file)?,
+                    part.content.as_bytes(),
                 )?;
+                let note = if !part.note.is_empty() {
+                    let relative = note_relative_path(index);
+                    fs::write(
+                        resolve_managed_path(&package_path, &relative)?,
+                        part.note.as_bytes(),
+                    )?;
+                    Some(relative)
+                } else {
+                    None
+                };
+                fragments.push(FragmentManifest {
+                    id: fragment_id,
+                    title: fragment_title,
+                    language,
+                    file: fragment_file,
+                    note,
+                    source_language: Some(original_language),
+                    extra: toml::Table::new(),
+                });
+            }
+
+            let created_at = match &legacy.created {
+                Some(value) => value.clone(),
+                None => now_rfc3339()?,
+            };
+            let manifest = SnippetManifest {
+                schema_version: SCHEMA_VERSION,
+                id,
+                title: title.to_owned(),
+                tags: snippet_tags,
+                pinned: legacy.pinned,
+                locked: legacy.locked,
+                created_at,
+                source: Some(SourceMetadata {
+                    kind: "snippetslab".to_owned(),
+                    library_id: Some(library_id.clone()),
+                    original_id: Some(legacy.uuid.clone()),
+                    format_version: Some(format_version.clone()),
+                    modified_at: legacy.modified.clone(),
+                    extra: toml::Table::new(),
+                }),
+                remotes: Vec::new(),
+                fragments,
+                extra: toml::Table::new(),
+            };
+            let manifest_path = package_path.join("snippet.toml");
+            validate_snippet_manifest(&manifest, &manifest_path)?;
+            validate_snippet_metadata(&manifest, &manifest_path)?;
+            fs::write(
+                &manifest_path,
+                toml::to_string_pretty(&manifest)?.as_bytes(),
+            )?;
+
+            for tag_name in &manifest.tags {
+                if known_tags.insert(tag_name.to_lowercase()) {
+                    registry.tags.push(TagDefinition {
+                        id: Uuid::new_v4(),
+                        name: tag_name.clone(),
+                        color: None,
+                        source_id: None,
+                        extra: toml::Table::new(),
+                    });
+                    added_tags = true;
+                }
             }
         }
+        if added_tags {
+            registry.tags.sort_by_key(|left| left.name.to_lowercase());
+        }
+        library.write_tag_registry(&registry)?;
         let validation = doctor(&library, false);
         if !validation.ok {
             return Err(SnipError::validation(format!(

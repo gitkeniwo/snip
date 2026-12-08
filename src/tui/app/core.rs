@@ -8,7 +8,7 @@ use crate::domain::{FolderFilter, Snippet};
 use crate::error::Result;
 use crate::filesystem::Library;
 use crate::search::{MemoryIndex, SearchQuery};
-use crate::service::trash_entries;
+use crate::service::trash_count;
 
 use super::super::event::{AppEvent, GitTaskResult};
 use super::super::highlight::Highlighter;
@@ -151,7 +151,7 @@ impl App {
                 .filter_map(|slug| crate::tui::command::by_slug(slug))
                 .collect(),
         );
-        let trash_count = trash_entries(&app.library).map_or(0, |entries| entries.len());
+        let trash_count = trash_count(&app.library).unwrap_or(0);
         sidebar::rebuild(&mut app.sidebar, &app.catalog, trash_count);
         app.refresh_visible();
         app.refresh_git();
@@ -728,7 +728,7 @@ impl App {
     }
 
     pub(super) fn rebuild_sidebar(&mut self) {
-        let trash_count = trash_entries(&self.library).map_or(0, |entries| entries.len());
+        let trash_count = trash_count(&self.library).unwrap_or(0);
         sidebar::rebuild(&mut self.sidebar, &self.catalog, trash_count);
         let viewport_rows = self.layout.sidebar.height.saturating_sub(2) as usize;
         let max_offset = self.sidebar.rows.len().saturating_sub(viewport_rows);

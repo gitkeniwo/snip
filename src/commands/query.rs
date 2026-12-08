@@ -8,7 +8,7 @@ use snip::domain::{CatalogSnapshot, FolderFilter, Snippet, folder_label, timesta
 use snip::error::{Result, SnipError};
 use snip::render::{RenderMode, preview};
 use snip::search::{MemoryIndex, SearchIndex, SearchQuery};
-use snip::service::trash_entries;
+use snip::service::trash_count;
 use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::Command as ProcessCommand;
@@ -32,7 +32,7 @@ pub fn command_info(library: &Library, output: OutputMode) -> Result<()> {
         "folders": catalog.folders.len(),
         "tags": catalog.tags.len(),
         "fragments": catalog.snippets.iter().map(|snippet| snippet.loaded_fragments.len()).sum::<usize>(),
-        "trash": trash_entries(library)?.len(),
+        "trash": trash_count(library)?,
     });
     if output == OutputMode::Human {
         for key in [

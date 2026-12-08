@@ -1,3 +1,5 @@
+use std::sync::OnceLock;
+
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, html};
 use serde::{Deserialize, Serialize};
 use syntect::easy::HighlightLines;
@@ -60,10 +62,20 @@ fn render_plain(snippet: &Snippet) -> String {
     output
 }
 
+static SYNTAX_SET: OnceLock<SyntaxSet> = OnceLock::new();
+static DEFAULT_THEMES: OnceLock<ThemeSet> = OnceLock::new();
+
+pub(crate) fn shared_syntax_set() -> &'static SyntaxSet {
+    SYNTAX_SET.get_or_init(two_face::syntax::extra_newlines)
+}
+
+fn default_themes() -> &'static ThemeSet {
+    DEFAULT_THEMES.get_or_init(ThemeSet::load_defaults)
+}
+
 fn render_ansi(snippet: &Snippet) -> Result<String> {
-    let syntax_set = two_face::syntax::extra_newlines();
-    let theme_set = ThemeSet::load_defaults();
-    let theme = select_theme(&theme_set)?;
+    let syntax_set = shared_syntax_set();
+    let theme = select_theme(default_themes())?;
     let mut output = format!("\x1b[1;36m{}\x1b[0m\n", snippet.title);
     if !snippet.folder.is_empty() {
         output.push_str(&format!("\x1b[2mFolder:\x1b[0m {}\n", snippet.folder));
@@ -91,11 +103,11 @@ fn render_ansi(snippet: &Snippet) -> Result<String> {
             ensure_newline(&mut output);
             output.push('\n');
         }
-        let syntax = find_syntax(&syntax_set, &fragment.language, &fragment.file);
+        let syntax = find_syntax(syntax_set, &fragment.language, &fragment.file);
         let mut highlighter = HighlightLines::new(syntax, theme);
         for line in LinesWithEndings::from(&fragment.content) {
             let ranges = highlighter
-                .highlight_line(line, &syntax_set)
+                .highlight_line(line, syntax_set)
                 .map_err(|error| {
                     SnipError::validation(format!("cannot highlight {}: {error}", fragment.title))
                 })?;
@@ -108,9 +120,8 @@ fn render_ansi(snippet: &Snippet) -> Result<String> {
 }
 
 fn render_html(snippet: &Snippet) -> Result<String> {
-    let syntax_set = two_face::syntax::extra_newlines();
-    let theme_set = ThemeSet::load_defaults();
-    let theme = select_theme(&theme_set)?;
+    let syntax_set = shared_syntax_set();
+    let theme = select_theme(default_themes())?;
     let mut output = String::from(
         "<!doctype html><html><head><meta charset=\"utf-8\"><style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:1000px;margin:2rem auto;padding:0 1rem}pre{overflow:auto;padding:1rem;border-radius:.5rem;background:#f5f5f5}code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}.meta{color:#666}.fragment{margin-top:2rem}</style></head><body>",
     );
@@ -133,10 +144,10 @@ fn render_html(snippet: &Snippet) -> Result<String> {
         if let Some(note) = &fragment.note_content {
             push_markdown_html(&mut output, note);
         }
-        let syntax = find_syntax(&syntax_set, &fragment.language, &fragment.file);
+        let syntax = find_syntax(syntax_set, &fragment.language, &fragment.file);
         let highlighted = syntect::html::highlighted_html_for_string(
             &fragment.content,
-            &syntax_set,
+            syntax_set,
             syntax,
             theme,
         )

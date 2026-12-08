@@ -20,20 +20,16 @@ pub enum GistBadge {
 /// `include_readme`, so the digest matches what was pushed.
 pub fn compute(snippet: &Snippet) -> Option<GistBadge> {
     let record = crate::gist::find(snippet)?;
-    let description = record
-        .description
-        .clone()
-        .unwrap_or_else(|| snippet.title.clone());
-    let payload = payload::build(
+    let description = record.description.as_deref().unwrap_or(&snippet.title);
+    let digest = payload::digest_snippet(
         snippet,
-        &description,
+        description,
         &PayloadOptions {
             include_notes: record.include_notes,
             include_readme: record.include_readme,
         },
     )
     .ok()?;
-    let digest = payload::digest(&payload);
     if record.pushed_digest.as_deref() == Some(digest.as_str()) {
         Some(GistBadge::Synced)
     } else {
