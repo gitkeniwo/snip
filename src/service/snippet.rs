@@ -126,8 +126,7 @@ pub fn edit_snippet(
     options: &EditOptions,
 ) -> Result<(Snippet, ChangeSet)> {
     let _lock = library.lock()?;
-    let catalog = library.scan()?;
-    let snippet = library.resolve_snippet(&catalog, selector)?.clone();
+    let snippet = library.resolve_one(selector)?;
     if !is_unlock_only(options) {
         ensure_mutable(&snippet, options.force)?;
     }
@@ -287,8 +286,7 @@ pub fn replace_manifest_text(
     force: bool,
 ) -> Result<(Snippet, ChangeSet)> {
     let _lock = library.lock()?;
-    let catalog = library.scan()?;
-    let snippet = library.resolve_snippet(&catalog, selector)?.clone();
+    let snippet = library.resolve_one(selector)?;
     ensure_mutable(&snippet, force)?;
     ensure_hash(&snippet, if_hash)?;
     let replacement: SnippetManifest = toml::from_str(manifest_text)?;

@@ -1,4 +1,5 @@
 pub mod budget;
+pub(crate) mod cache;
 pub mod clipboard;
 pub mod config;
 pub mod domain;
@@ -26,8 +27,8 @@ pub use config::{
 };
 pub use domain::{
     CatalogSnapshot, ChangeSet, Fingerprint, Fragment, FragmentManifest, LibraryManifest,
-    RemoteRecord, SearchResult, Snippet, SnippetManifest, SourceMetadata, TagDefinition,
-    TagRegistry, UNCATEGORIZED, folder_label,
+    MetadataCatalog, RemoteRecord, SearchResult, Snippet, SnippetManifest, SnippetMeta,
+    SourceMetadata, TagDefinition, TagRegistry, UNCATEGORIZED, folder_label,
 };
 pub use error::{ErrorKind, Result, SnipError};
 pub use filesystem::Library;

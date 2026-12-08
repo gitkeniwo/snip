@@ -3,7 +3,7 @@ use std::cmp::Ordering;
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
-use crate::domain::Snippet;
+use crate::domain::{Snippet, SnippetMeta};
 
 /// Snippet ordering shared by `snip list --sort`, the `[tui] sort` config key, and
 /// the TUI sort cycle, so every surface names and applies the same orders.
@@ -40,14 +40,52 @@ impl SortMode {
 
     /// Pinned snippets always sort first; the mode only breaks ties after that.
     pub fn compare(self, left: &Snippet, right: &Snippet) -> Ordering {
-        (!left.pinned)
-            .cmp(&(!right.pinned))
+        self.compare_fields(
+            left.pinned,
+            &left.title,
+            &left.created_at,
+            &left.modified_at,
+            right.pinned,
+            &right.title,
+            &right.created_at,
+            &right.modified_at,
+        )
+    }
+
+    /// Metadata-only counterpart to [`Self::compare`].
+    pub fn compare_meta(self, left: &SnippetMeta, right: &SnippetMeta) -> Ordering {
+        self.compare_fields(
+            left.pinned,
+            &left.title,
+            &left.created_at,
+            &left.modified_at,
+            right.pinned,
+            &right.title,
+            &right.created_at,
+            &right.modified_at,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compare_fields(
+        self,
+        left_pinned: bool,
+        left_title: &str,
+        left_created_at: &str,
+        left_modified_at: &Option<String>,
+        right_pinned: bool,
+        right_title: &str,
+        right_created_at: &str,
+        right_modified_at: &Option<String>,
+    ) -> Ordering {
+        (!left_pinned)
+            .cmp(&(!right_pinned))
             .then_with(|| match self {
-                Self::Modified => compare_optional_desc(&left.modified_at, &right.modified_at),
-                Self::Title => cmp_ignore_case(&left.title, &right.title),
+                Self::Modified => compare_optional_desc(left_modified_at, right_modified_at),
+                Self::Title => cmp_ignore_case(left_title, right_title),
                 // `created_at` is emitted in RFC3339 UTC form by snip, so lexical ordering is
                 // chronological. Imported snippets with mixed offsets may differ slightly.
-                Self::Created => right.created_at.cmp(&left.created_at),
+                Self::Created => right_created_at.cmp(left_created_at),
             })
     }
 }

@@ -1,14 +1,17 @@
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::domain::{CatalogSnapshot, Fingerprint, Fragment, Snippet, SnippetManifest};
+use crate::domain::{
+    CatalogSnapshot, Fingerprint, Fragment, MetadataCatalog, Snippet, SnippetManifest,
+};
 use crate::error::{Result, SnipError};
 
 use super::io::{
-    hash_entry, read_optional_regular_file_with_mtime, read_regular_file_with_mtime,
-    reject_symlink, reject_symlinks_recursive, validate_and_resolve_snippet_manifest,
+    collect_package_dirs_and_reject_symlinks, hash_entry, read_optional_regular_file_with_metadata,
+    read_regular_file_with_metadata, reject_symlinks_recursive,
+    validate_and_resolve_snippet_manifest,
 };
 use super::library::Library;
 use super::paths::{path_to_slashes, system_time_rfc3339};
@@ -17,157 +20,131 @@ pub(crate) const SNIPPET_MANIFEST: &str = "snippet.toml";
 
 impl Library {
     pub fn scan(&self) -> Result<CatalogSnapshot> {
-        let mut package_paths = Vec::new();
-        let mut folders = BTreeSet::new();
-        walk_snippets(
-            &self.snippets_dir(),
-            &self.snippets_dir(),
-            &mut package_paths,
-            &mut folders,
-        )?;
-        package_paths.sort();
-        let mut snippets =
-            crate::parallel::map_parallel(&package_paths, |path| self.load_snippet(path))?;
-        if snippets
-            .iter()
-            .all(|snippet| snippet.folder.is_ascii() && snippet.title.is_ascii())
-        {
-            snippets.sort_by(|left, right| {
-                crate::sort::cmp_ignore_case(&left.folder, &right.folder)
-                    .then_with(|| crate::sort::cmp_ignore_case(&left.title, &right.title))
-                    .then_with(|| left.id.cmp(&right.id))
-            });
-        } else {
-            let keys = snippets
-                .iter()
-                .map(|snippet| {
-                    (
-                        snippet.folder.to_lowercase(),
-                        snippet.title.to_lowercase(),
-                        snippet.id,
-                    )
-                })
-                .collect::<Vec<_>>();
-            let mut order = (0..snippets.len()).collect::<Vec<_>>();
-            order.sort_by(|&left, &right| keys[left].cmp(&keys[right]));
-            let mut slots = snippets.into_iter().map(Some).collect::<Vec<_>>();
-            snippets = order
-                .into_iter()
-                .map(|index| slots[index].take().expect("each index visited once"))
-                .collect();
+        crate::cache::load_full_catalog(self)
+    }
+
+    /// Loads metadata-only catalog fields when the sectioned cache is clean,
+    /// falling back to [`Self::scan`] when stale or absent.
+    pub fn scan_metadata(&self) -> Result<MetadataCatalog> {
+        if let Some(meta_catalog) = crate::cache::load_validated_metadata(self)? {
+            return Ok(meta_catalog);
         }
-        let mut ids = HashSet::with_capacity(snippets.len());
-        for snippet in &snippets {
-            if !ids.insert(snippet.id) {
-                return Err(SnipError::validation(format!(
-                    "duplicate snippet UUID: {}",
-                    snippet.id
-                )));
-            }
-        }
-        let mut tag_map = BTreeMap::<String, String>::new();
-        for tag in self.tag_registry()?.tags {
-            tag_map.insert(tag.name.to_lowercase(), tag.name);
-        }
-        for snippet in &snippets {
-            for tag in &snippet.tags {
-                tag_map
-                    .entry(tag.to_lowercase())
-                    .or_insert_with(|| tag.clone());
-            }
-        }
-        Ok(CatalogSnapshot::new(
-            self.manifest.clone(),
-            self.root.clone(),
-            snippets,
-            folders.into_iter().collect(),
-            tag_map.into_values().collect(),
-        ))
+        self.scan().map(MetadataCatalog::from_snapshot)
     }
 
     pub fn load_snippet(&self, package_path: &Path) -> Result<Snippet> {
-        reject_symlinks_recursive(package_path)?;
-        let manifest_path = package_path.join(SNIPPET_MANIFEST);
-        let (manifest_bytes, mut modified) = read_regular_file_with_mtime(&manifest_path)?;
-        let manifest_text = std::str::from_utf8(&manifest_bytes).map_err(|error| {
-            SnipError::validation(format!("{} is not UTF-8: {error}", manifest_path.display()))
-        })?;
-        let mut manifest: SnippetManifest = toml::from_str(manifest_text).map_err(|error| {
-            SnipError::validation(format!("cannot parse {}: {error}", manifest_path.display()))
-        })?;
-        let validated =
-            validate_and_resolve_snippet_manifest(&manifest, &manifest_path, package_path)?;
-        manifest.tags = validated.tags;
+        load_snippet_inner(self, package_path, false).map(|(snippet, _)| snippet)
+    }
 
-        let mut hasher = blake3::Hasher::new();
-        hash_entry(&mut hasher, SNIPPET_MANIFEST, &manifest_bytes);
-
-        let readme_path = package_path.join("README.md");
-        let readme = if let Some((bytes, readme_modified)) =
-            read_optional_regular_file_with_mtime(&readme_path)?
-        {
-            update_modified_time(&mut modified, readme_modified);
-            hash_entry(&mut hasher, "README.md", &bytes);
-            Some(String::from_utf8(bytes).map_err(|error| {
-                SnipError::validation(format!("{} is not UTF-8: {error}", readme_path.display()))
-            })?)
-        } else {
-            None
-        };
-
-        let mut fragment_ids = (manifest.fragments.len() > 1)
-            .then(|| HashSet::with_capacity(manifest.fragments.len()));
-        let mut loaded_fragments = Vec::with_capacity(manifest.fragments.len());
-        for (fragment, (content_path, note_path)) in
-            manifest.fragments.iter().zip(validated.fragment_paths)
-        {
-            if let Some(ids) = fragment_ids.as_mut()
-                && !ids.insert(fragment.id)
-            {
-                return Err(SnipError::validation(format!(
-                    "{} has duplicate fragment UUID {}",
-                    manifest_path.display(),
-                    fragment.id
-                )));
-            }
-            let (bytes, content_modified) = read_regular_file_with_mtime(&content_path)?;
-            update_modified_time(&mut modified, content_modified);
-            hash_entry(&mut hasher, &fragment.file, &bytes);
-            let content = String::from_utf8(bytes).map_err(|error| {
-                SnipError::validation(format!("{} is not UTF-8: {error}", content_path.display()))
-            })?;
-            let note_content = if let Some(note) = &fragment.note {
-                let note_path = note_path.expect("validated manifest resolved note path");
-                let (bytes, note_modified) = read_regular_file_with_mtime(&note_path)?;
-                update_modified_time(&mut modified, note_modified);
-                hash_entry(&mut hasher, note, &bytes);
-                Some(String::from_utf8(bytes).map_err(|error| {
-                    SnipError::validation(format!("{} is not UTF-8: {error}", note_path.display()))
-                })?)
-            } else {
-                None
-            };
-            loaded_fragments.push(Fragment {
-                manifest: fragment.clone(),
-                content,
-                note_content,
-                absolute_path: content_path,
-            });
-        }
-        let folder = package_path
-            .parent()
-            .and_then(|parent| parent.strip_prefix(self.snippets_dir()).ok())
-            .map(path_to_slashes)
-            .unwrap_or_default();
-        Ok(Snippet {
-            manifest,
-            readme,
-            folder,
-            package_path: package_path.to_path_buf(),
-            modified_at: modified.and_then(system_time_rfc3339),
-            fingerprint: Fingerprint(hasher.finalize().to_hex().to_string()),
-            loaded_fragments,
+    pub(crate) fn load_snippet_with_stats(
+        &self,
+        package_path: &Path,
+    ) -> Result<(Snippet, crate::cache::PackageStats)> {
+        load_snippet_inner(self, package_path, true).map(|(snippet, stats)| {
+            (
+                snippet,
+                stats.expect("collect_stats = true always produces PackageStats"),
+            )
         })
+    }
+
+    /// Resolves a whole-snippet selector directly on disk when the metadata cache
+    /// can uniquely identify the target package, falling back to [`Self::scan`].
+    pub fn resolve_one(&self, selector: &str) -> Result<Snippet> {
+        self.resolve_one_with_citation(selector)
+            .map(|(snippet, _)| snippet)
+    }
+
+    /// Resolves a literal selector with no `#fragment` citation handling, using
+    /// the targeted single-package fast path when possible.
+    pub fn resolve_one_literal(&self, selector: &str) -> Result<Snippet> {
+        self.resolve_one_literal_with_citation(selector)
+            .map(|(snippet, _)| snippet)
+    }
+
+    /// Resolves a whole-snippet selector and computes its shortest unique
+    /// citation prefix without reading unrelated snippet bodies.
+    pub fn resolve_one_with_citation(&self, selector: &str) -> Result<(Snippet, String)> {
+        if split_citation(selector).is_some() {
+            if let Some(meta_cache) = crate::cache::load_metadata_only(self)? {
+                match crate::cache::resolve_one_fast(self, &meta_cache, selector, true)? {
+                    crate::cache::ResolveOneFast::Hit(snippet, citation) => {
+                        return Ok((*snippet, citation));
+                    }
+                    crate::cache::ResolveOneFast::LiteralNotFound => {
+                        return Err(citation_not_allowed_error(selector));
+                    }
+                    crate::cache::ResolveOneFast::Fallback => {}
+                }
+            }
+            let catalog = self.scan()?;
+            let snippet = self.resolve_snippet(&catalog, selector)?.clone();
+            let citation = catalog.citation_prefix(snippet.id);
+            return Ok((snippet, citation));
+        }
+        self.resolve_one_literal_with_citation(selector)
+    }
+
+    /// Resolves `<snippet>[#<fragment>]` and returns `(snippet, cited_fragment, citation_prefix)`.
+    pub fn resolve_one_citation(
+        &self,
+        selector: &str,
+    ) -> Result<(Snippet, Option<String>, String)> {
+        if let Some((left, fragment)) = split_citation(selector) {
+            if let Some(meta_cache) = crate::cache::load_metadata_only(self)? {
+                match crate::cache::resolve_one_fast(self, &meta_cache, selector, true)? {
+                    crate::cache::ResolveOneFast::Hit(snippet, citation) => {
+                        return Ok((*snippet, None, citation));
+                    }
+                    crate::cache::ResolveOneFast::LiteralNotFound => {
+                        if let crate::cache::ResolveOneFast::Hit(snippet, citation) =
+                            crate::cache::resolve_one_fast(self, &meta_cache, left, false)?
+                        {
+                            return Ok((*snippet, Some(fragment.to_owned()), citation));
+                        }
+                    }
+                    crate::cache::ResolveOneFast::Fallback => {}
+                }
+            }
+            let catalog = self.scan()?;
+            let (snippet, cited) = self.resolve_citation(&catalog, selector)?;
+            let citation = catalog.citation_prefix(snippet.id);
+            return Ok((snippet.clone(), cited.map(str::to_owned), citation));
+        }
+        let (snippet, citation) = self.resolve_one_literal_with_citation(selector)?;
+        Ok((snippet, None, citation))
+    }
+
+    /// Resolves `<snippet>[#<fragment>]` plus an optional explicit `--fragment`,
+    /// rejecting a fragment supplied twice.
+    pub fn resolve_one_with_fragment(
+        &self,
+        selector: &str,
+        explicit_fragment: Option<&str>,
+    ) -> Result<(Snippet, Option<String>)> {
+        let (snippet, cited, _) = self.resolve_one_citation(selector)?;
+        if cited.is_some() && explicit_fragment.is_some() {
+            return Err(SnipError::usage(
+                "fragment given twice (`#n` and `--fragment`)",
+            ));
+        }
+        Ok((
+            snippet,
+            cited.or_else(|| explicit_fragment.map(str::to_owned)),
+        ))
+    }
+
+    fn resolve_one_literal_with_citation(&self, selector: &str) -> Result<(Snippet, String)> {
+        if let Some(meta_cache) = crate::cache::load_metadata_only(self)?
+            && let crate::cache::ResolveOneFast::Hit(snippet, citation) =
+                crate::cache::resolve_one_fast(self, &meta_cache, selector, false)?
+        {
+            return Ok((*snippet, citation));
+        }
+        let catalog = self.scan()?;
+        let snippet = self.resolve_snippet_literal(&catalog, selector)?.clone();
+        let citation = catalog.citation_prefix(snippet.id);
+        Ok((snippet, citation))
     }
 
     /// Resolves a selector for a command that acts on a whole snippet. A citation's
@@ -180,9 +157,7 @@ impl Library {
         self.resolve_snippet_literal(catalog, selector)
             .map_err(|error| {
                 if is_plain_not_found(&error) && split_citation(selector).is_some() {
-                    SnipError::usage(format!(
-                        "{selector:?} names a fragment, but this command acts on a whole snippet; drop the `#n` part"
-                    ))
+                    citation_not_allowed_error(selector)
                 } else {
                     error
                 }
@@ -399,22 +374,248 @@ fn ambiguous_snippet_error(
     .with_hint(hint)
 }
 
-fn walk_snippets(
+fn load_snippet_inner(
+    library: &Library,
+    package_path: &Path,
+    collect_stats: bool,
+) -> Result<(Snippet, Option<crate::cache::PackageStats>)> {
+    let pkg_dirs = if collect_stats {
+        Some(collect_package_dirs_and_reject_symlinks(package_path)?)
+    } else {
+        reject_symlinks_recursive(package_path)?;
+        None
+    };
+
+    let manifest_path = package_path.join(SNIPPET_MANIFEST);
+    let (manifest_bytes, manifest_meta) = read_regular_file_with_metadata(&manifest_path)?;
+    let mut modified = manifest_meta.modified().ok();
+    let mut managed_files = Vec::new();
+    if collect_stats {
+        managed_files.push((
+            SNIPPET_MANIFEST.to_owned(),
+            crate::cache::FsStat::from_metadata(&manifest_meta),
+        ));
+    }
+
+    let manifest_text = std::str::from_utf8(&manifest_bytes).map_err(|error| {
+        SnipError::validation(format!("{} is not UTF-8: {error}", manifest_path.display()))
+    })?;
+    let mut manifest: SnippetManifest = toml::from_str(manifest_text).map_err(|error| {
+        SnipError::validation(format!("cannot parse {}: {error}", manifest_path.display()))
+    })?;
+    let validated = validate_and_resolve_snippet_manifest(&manifest, &manifest_path, package_path)?;
+    manifest.tags = validated.tags;
+
+    let mut hasher = blake3::Hasher::new();
+    hash_entry(&mut hasher, SNIPPET_MANIFEST, &manifest_bytes);
+
+    let readme_path = package_path.join("README.md");
+    let readme = if let Some((bytes, readme_meta)) =
+        read_optional_regular_file_with_metadata(&readme_path)?
+    {
+        update_modified_time(&mut modified, readme_meta.modified().ok());
+        hash_entry(&mut hasher, "README.md", &bytes);
+        if collect_stats {
+            push_managed_file(
+                &mut managed_files,
+                "README.md",
+                crate::cache::FsStat::from_metadata(&readme_meta),
+            );
+        }
+        Some(String::from_utf8(bytes).map_err(|error| {
+            SnipError::validation(format!("{} is not UTF-8: {error}", readme_path.display()))
+        })?)
+    } else {
+        None
+    };
+
+    let mut fragment_ids =
+        (manifest.fragments.len() > 1).then(|| HashSet::with_capacity(manifest.fragments.len()));
+    let mut loaded_fragments = Vec::with_capacity(manifest.fragments.len());
+    for (fragment, (content_path, note_path)) in
+        manifest.fragments.iter().zip(validated.fragment_paths)
+    {
+        if let Some(ids) = fragment_ids.as_mut()
+            && !ids.insert(fragment.id)
+        {
+            return Err(SnipError::validation(format!(
+                "{} has duplicate fragment UUID {}",
+                manifest_path.display(),
+                fragment.id
+            )));
+        }
+        let (bytes, content_meta) = read_regular_file_with_metadata(&content_path)?;
+        update_modified_time(&mut modified, content_meta.modified().ok());
+        hash_entry(&mut hasher, &fragment.file, &bytes);
+        if collect_stats {
+            push_managed_file(
+                &mut managed_files,
+                &fragment.file,
+                crate::cache::FsStat::from_metadata(&content_meta),
+            );
+        }
+        let content = String::from_utf8(bytes).map_err(|error| {
+            SnipError::validation(format!("{} is not UTF-8: {error}", content_path.display()))
+        })?;
+        let note_content = if let Some(note) = &fragment.note {
+            let note_path = note_path.expect("validated manifest resolved note path");
+            let (bytes, note_meta) = read_regular_file_with_metadata(&note_path)?;
+            update_modified_time(&mut modified, note_meta.modified().ok());
+            hash_entry(&mut hasher, note, &bytes);
+            if collect_stats {
+                push_managed_file(
+                    &mut managed_files,
+                    note,
+                    crate::cache::FsStat::from_metadata(&note_meta),
+                );
+            }
+            Some(String::from_utf8(bytes).map_err(|error| {
+                SnipError::validation(format!("{} is not UTF-8: {error}", note_path.display()))
+            })?)
+        } else {
+            None
+        };
+        loaded_fragments.push(Fragment {
+            manifest: fragment.clone(),
+            content,
+            note_content,
+            absolute_path: content_path,
+        });
+    }
+    let snippets_dir = library.snippets_dir();
+    let folder = package_path
+        .parent()
+        .and_then(|parent| parent.strip_prefix(&snippets_dir).ok())
+        .map(path_to_slashes)
+        .unwrap_or_default();
+    let digest = hasher.finalize();
+    let stats = if let Some(pkg_dirs) = pkg_dirs {
+        let rel_path = package_path
+            .strip_prefix(&snippets_dir)
+            .map(path_to_slashes)
+            .unwrap_or_default();
+        Some(crate::cache::PackageStats {
+            rel_path,
+            pkg_dirs,
+            managed_files,
+            fingerprint_bytes: *digest.as_bytes(),
+        })
+    } else {
+        None
+    };
+    let snippet = Snippet {
+        manifest,
+        readme,
+        folder,
+        package_path: package_path.to_path_buf(),
+        modified_at: modified.and_then(system_time_rfc3339),
+        fingerprint: Fingerprint(digest.to_hex().to_string()),
+        loaded_fragments,
+    };
+    Ok((snippet, stats))
+}
+
+fn push_managed_file(
+    managed_files: &mut Vec<(String, crate::cache::FsStat)>,
+    rel_path: &str,
+    stat: crate::cache::FsStat,
+) {
+    if !managed_files
+        .iter()
+        .any(|(existing, _)| existing == rel_path)
+    {
+        managed_files.push((rel_path.to_owned(), stat));
+    }
+}
+
+pub(crate) fn sort_snippet_entries<T>(entries: &mut Vec<(Snippet, T)>) {
+    if entries
+        .iter()
+        .all(|(snippet, _)| snippet.folder.is_ascii() && snippet.title.is_ascii())
+    {
+        entries.sort_by(|(left, _), (right, _)| {
+            crate::sort::cmp_ignore_case(&left.folder, &right.folder)
+                .then_with(|| crate::sort::cmp_ignore_case(&left.title, &right.title))
+                .then_with(|| left.id.cmp(&right.id))
+        });
+    } else {
+        let keys = entries
+            .iter()
+            .map(|(snippet, _)| {
+                (
+                    snippet.folder.to_lowercase(),
+                    snippet.title.to_lowercase(),
+                    snippet.id,
+                )
+            })
+            .collect::<Vec<_>>();
+        let mut order = (0..entries.len()).collect::<Vec<_>>();
+        order.sort_by(|&left, &right| keys[left].cmp(&keys[right]));
+        let mut slots = entries.drain(..).map(Some).collect::<Vec<_>>();
+        entries.extend(
+            order
+                .into_iter()
+                .map(|index| slots[index].take().expect("each index visited once")),
+        );
+    }
+}
+
+pub(crate) struct WalkedSnippets {
+    pub(crate) package_paths: Vec<PathBuf>,
+    pub(crate) folders: BTreeSet<String>,
+    pub(crate) watched_dirs: Vec<(String, crate::cache::FsStat)>,
+}
+
+pub(crate) fn walk_snippets_with_stats(root: &Path) -> Result<WalkedSnippets> {
+    let mut package_paths = Vec::new();
+    let mut folders = BTreeSet::new();
+    let mut watched_dirs = Vec::new();
+    walk_snippets_inner(
+        root,
+        root,
+        &mut package_paths,
+        &mut folders,
+        &mut watched_dirs,
+    )?;
+    package_paths.sort();
+    watched_dirs.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(WalkedSnippets {
+        package_paths,
+        folders,
+        watched_dirs,
+    })
+}
+
+fn walk_snippets_inner(
     root: &Path,
     directory: &Path,
     packages: &mut Vec<PathBuf>,
     folders: &mut BTreeSet<String>,
+    watched_dirs: &mut Vec<(String, crate::cache::FsStat)>,
 ) -> Result<()> {
-    reject_symlink(directory)?;
+    let metadata = fs::symlink_metadata(directory).map_err(|error| {
+        SnipError::validation(format!("cannot inspect {}: {error}", directory.display()))
+    })?;
+    if metadata.file_type().is_symlink() {
+        return Err(SnipError::validation(format!(
+            "symbolic links are not allowed in managed paths: {}",
+            directory.display()
+        )));
+    }
     if directory.join(SNIPPET_MANIFEST).is_file() {
         packages.push(directory.to_path_buf());
         return Ok(());
     }
-    if directory != root {
-        folders.insert(path_to_slashes(directory.strip_prefix(root).map_err(
-            |_| SnipError::validation(format!("{} is outside snippets root", directory.display())),
-        )?));
-    }
+    let rel = if directory == root {
+        String::new()
+    } else {
+        let rel = path_to_slashes(directory.strip_prefix(root).map_err(|_| {
+            SnipError::validation(format!("{} is outside snippets root", directory.display()))
+        })?);
+        folders.insert(rel.clone());
+        rel
+    };
+    watched_dirs.push((rel, crate::cache::FsStat::from_metadata(&metadata)));
     let mut entries = fs::read_dir(directory)
         .map_err(|error| SnipError::io(format!("cannot read {}: {error}", directory.display())))?
         .collect::<std::result::Result<Vec<_>, _>>()
@@ -436,7 +637,7 @@ fn walk_snippets(
             )));
         }
         if file_type.is_dir() {
-            walk_snippets(root, &entry.path(), packages, folders)?;
+            walk_snippets_inner(root, &entry.path(), packages, folders, watched_dirs)?;
         }
     }
     Ok(())
@@ -455,6 +656,12 @@ fn update_modified_time(
 
 fn is_plain_not_found(error: &SnipError) -> bool {
     error.kind == crate::error::ErrorKind::NotFound && error.hint.is_none()
+}
+
+fn citation_not_allowed_error(selector: &str) -> SnipError {
+    SnipError::usage(format!(
+        "{selector:?} names a fragment, but this command acts on a whole snippet; drop the `#n` part"
+    ))
 }
 
 /// Splits `<snippet-prefix>#<fragment>` into its two selectors.

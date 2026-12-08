@@ -18,8 +18,7 @@ pub fn delete_snippet(
     force: bool,
 ) -> Result<TrashEntry> {
     let _lock = library.lock()?;
-    let catalog = library.scan()?;
-    let snippet = library.resolve_snippet(&catalog, selector)?.clone();
+    let snippet = library.resolve_one(selector)?;
     ensure_mutable(&snippet, force)?;
     ensure_hash(&snippet, if_hash)?;
     let entry_id = Uuid::new_v4().simple().to_string();

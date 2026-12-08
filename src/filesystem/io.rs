@@ -1,7 +1,6 @@
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 use tempfile::NamedTempFile;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -232,23 +231,23 @@ fn validate_and_resolve_fragment(
     Ok((content_path, note_path))
 }
 
-/// Reads a regular file and its modification time using a single `open` + `fstat`.
+/// Reads a regular file and its metadata using a single `open` + `fstat`.
 ///
 /// Callers must have already verified that no symlinks exist anywhere under the
 /// containing package tree (via `reject_symlinks_recursive`) and that `path` is
 /// a lexically safe relative path inside the package.
-pub(crate) fn read_regular_file_with_mtime(path: &Path) -> Result<(Vec<u8>, Option<SystemTime>)> {
+pub(crate) fn read_regular_file_with_metadata(path: &Path) -> Result<(Vec<u8>, fs::Metadata)> {
     let mut file = File::open(path).map_err(|error| {
         SnipError::validation(format!("cannot read {}: {error}", path.display()))
     })?;
     read_opened_regular_file(path, &mut file)
 }
 
-/// Optional variant of [`read_regular_file_with_mtime`] that returns `Ok(None)`
+/// Optional variant of [`read_regular_file_with_metadata`] that returns `Ok(None)`
 /// on `NotFound` without a separate `exists()` syscall.
-pub(crate) fn read_optional_regular_file_with_mtime(
+pub(crate) fn read_optional_regular_file_with_metadata(
     path: &Path,
-) -> Result<Option<(Vec<u8>, Option<SystemTime>)>> {
+) -> Result<Option<(Vec<u8>, fs::Metadata)>> {
     let mut file = match File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -262,7 +261,7 @@ pub(crate) fn read_optional_regular_file_with_mtime(
     read_opened_regular_file(path, &mut file).map(Some)
 }
 
-fn read_opened_regular_file(path: &Path, file: &mut File) -> Result<(Vec<u8>, Option<SystemTime>)> {
+fn read_opened_regular_file(path: &Path, file: &mut File) -> Result<(Vec<u8>, fs::Metadata)> {
     let metadata = file.metadata().map_err(|error| {
         SnipError::validation(format!("cannot inspect {}: {error}", path.display()))
     })?;
@@ -277,7 +276,7 @@ fn read_opened_regular_file(path: &Path, file: &mut File) -> Result<(Vec<u8>, Op
     file.read_to_end(&mut bytes).map_err(|error| {
         SnipError::validation(format!("cannot read {}: {error}", path.display()))
     })?;
-    Ok((bytes, metadata.modified().ok()))
+    Ok((bytes, metadata))
 }
 
 pub(crate) fn reject_symlink(path: &Path) -> Result<()> {
@@ -294,6 +293,24 @@ pub(crate) fn reject_symlink(path: &Path) -> Result<()> {
 }
 
 pub(crate) fn reject_symlinks_recursive(path: &Path) -> Result<()> {
+    visit_dirs_reject_symlinks(path, &mut |_, _| {})
+}
+
+pub(crate) fn collect_package_dirs_and_reject_symlinks(
+    path: &Path,
+) -> Result<Vec<(String, crate::cache::FsStat)>> {
+    let mut dirs = Vec::new();
+    visit_dirs_reject_symlinks(path, &mut |rel, metadata| {
+        dirs.push((rel, crate::cache::FsStat::from_metadata(metadata)));
+    })?;
+    dirs.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(dirs)
+}
+
+fn visit_dirs_reject_symlinks(
+    path: &Path,
+    on_dir: &mut impl FnMut(String, &fs::Metadata),
+) -> Result<()> {
     let metadata = fs::symlink_metadata(path).map_err(|error| {
         SnipError::validation(format!("cannot inspect {}: {error}", path.display()))
     })?;
@@ -306,10 +323,15 @@ pub(crate) fn reject_symlinks_recursive(path: &Path) -> Result<()> {
     if !metadata.is_dir() {
         return Ok(());
     }
-    reject_symlinks_below(path)
+    on_dir(String::new(), &metadata);
+    visit_dirs_below(path, "", on_dir)
 }
 
-fn reject_symlinks_below(path: &Path) -> Result<()> {
+fn visit_dirs_below(
+    path: &Path,
+    rel_prefix: &str,
+    on_dir: &mut impl FnMut(String, &fs::Metadata),
+) -> Result<()> {
     for entry in fs::read_dir(path).map_err(|error| {
         SnipError::validation(format!("cannot enumerate {}: {error}", path.display()))
     })? {
@@ -329,7 +351,25 @@ fn reject_symlinks_below(path: &Path) -> Result<()> {
             )));
         }
         if file_type.is_dir() {
-            reject_symlinks_below(&entry.path())?;
+            let sub_path = entry.path();
+            let sub_meta = entry.metadata().map_err(|error| {
+                SnipError::validation(format!("cannot inspect {}: {error}", sub_path.display()))
+            })?;
+            if sub_meta.file_type().is_symlink() {
+                return Err(SnipError::validation(format!(
+                    "symbolic links are not allowed in managed paths: {}",
+                    sub_path.display()
+                )));
+            }
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let rel = if rel_prefix.is_empty() {
+                name.into_owned()
+            } else {
+                format!("{rel_prefix}/{name}")
+            };
+            on_dir(rel.clone(), &sub_meta);
+            visit_dirs_below(&sub_path, &rel, on_dir)?;
         }
     }
     Ok(())

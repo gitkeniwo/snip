@@ -91,6 +91,7 @@ pub fn doctor(library: &Library, repair: bool) -> DoctorReport {
                 Err(error) => errors.push(format!("transaction {name}: {error}")),
             }
         }
+        crate::cache::remove_if_corrupt(library);
     }
     match collect_package_paths(&library.snippets_dir()) {
         Ok(paths) => {

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
@@ -318,15 +318,53 @@ struct CatalogIndex {
 impl CatalogIndex {
     fn build(snippets: &[Snippet]) -> Self {
         let mut by_id = HashMap::with_capacity(snippets.len());
-        let mut sorted_ids = Vec::with_capacity(snippets.len());
         for (pos, snippet) in snippets.iter().enumerate() {
             by_id.entry(snippet.id).or_insert(pos);
-            sorted_ids.push(snippet.id.as_u128());
         }
-        sorted_ids.sort_unstable();
-        sorted_ids.dedup();
+        let sorted_ids =
+            build_sorted_ids(snippets.iter().map(|snippet| snippet.id), snippets.len());
         Self { by_id, sorted_ids }
     }
+}
+
+pub(crate) fn build_sorted_ids(ids: impl Iterator<Item = Uuid>, capacity: usize) -> Vec<u128> {
+    let mut sorted_ids = Vec::with_capacity(capacity);
+    sorted_ids.extend(ids.map(|id| id.as_u128()));
+    sorted_ids.sort_unstable();
+    sorted_ids.dedup();
+    sorted_ids
+}
+
+pub(crate) fn citation_prefix_from_neighbors(
+    pred: Option<u128>,
+    succ: Option<u128>,
+    id: Uuid,
+) -> String {
+    let own = id.as_u128();
+    let shared = [pred, succ]
+        .into_iter()
+        .flatten()
+        .map(|other| ((own ^ other).leading_zeros() / 4) as usize)
+        .max()
+        .unwrap_or(0);
+    let length = (shared + 1).clamp(8, 32);
+    let mut buf = [0u8; 32];
+    id.simple().encode_lower(&mut buf)[..length].to_owned()
+}
+
+pub(crate) fn citation_prefix_from_sorted_ids(sorted_ids: &[u128], id: Uuid) -> String {
+    let own = id.as_u128();
+    let (pred, succ) = match sorted_ids.binary_search(&own) {
+        Ok(pos) => (
+            pos.checked_sub(1).map(|index| sorted_ids[index]),
+            sorted_ids.get(pos + 1).copied(),
+        ),
+        Err(insert) => (
+            insert.checked_sub(1).map(|index| sorted_ids[index]),
+            sorted_ids.get(insert).copied(),
+        ),
+    };
+    citation_prefix_from_neighbors(pred, succ, id)
 }
 
 #[derive(Debug, Default)]
@@ -335,6 +373,119 @@ struct LazyCatalogIndex(OnceLock<CatalogIndex>);
 impl Clone for LazyCatalogIndex {
     fn clone(&self) -> Self {
         Self::default()
+    }
+}
+
+#[derive(Debug, Default)]
+struct LazySortedIds(OnceLock<Vec<u128>>);
+
+impl Clone for LazySortedIds {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+#[derive(Debug, Default)]
+struct LazyTrigramIndex(Option<Arc<crate::cache::TrigramIndex>>);
+
+impl Clone for LazyTrigramIndex {
+    fn clone(&self) -> Self {
+        Self(None)
+    }
+}
+
+/// Lightweight per-snippet metadata without fragment or README bodies.
+#[derive(Clone, Debug)]
+pub struct SnippetMeta {
+    pub id: Uuid,
+    pub title: String,
+    pub folder: String,
+    pub tags: Vec<String>,
+    pub pinned: bool,
+    pub locked: bool,
+    pub created_at: String,
+    pub modified_at: Option<String>,
+    pub fingerprint: Fingerprint,
+    pub fragments: usize,
+    pub content_bytes: usize,
+    pub package_path: PathBuf,
+}
+
+/// Metadata-only view of a library catalog used by listing and info commands
+/// without reading or decoding snippet content blobs.
+#[derive(Clone, Debug)]
+pub struct MetadataCatalog {
+    pub library: LibraryManifest,
+    pub root: PathBuf,
+    pub snippets: Vec<SnippetMeta>,
+    pub folders: Vec<String>,
+    pub tags: Vec<String>,
+    sorted_ids: LazySortedIds,
+}
+
+impl MetadataCatalog {
+    pub fn new(
+        library: LibraryManifest,
+        root: PathBuf,
+        snippets: Vec<SnippetMeta>,
+        folders: Vec<String>,
+        tags: Vec<String>,
+    ) -> Self {
+        Self {
+            library,
+            root,
+            snippets,
+            folders,
+            tags,
+            sorted_ids: LazySortedIds::default(),
+        }
+    }
+
+    pub fn from_snapshot(snapshot: CatalogSnapshot) -> Self {
+        let snippets = snapshot
+            .snippets
+            .into_iter()
+            .map(|snippet| {
+                let content_bytes = snippet.content_bytes();
+                let fragments = snippet.loaded_fragments.len();
+                SnippetMeta {
+                    id: snippet.manifest.id,
+                    title: snippet.manifest.title,
+                    folder: snippet.folder,
+                    tags: snippet.manifest.tags,
+                    pinned: snippet.manifest.pinned,
+                    locked: snippet.manifest.locked,
+                    created_at: snippet.manifest.created_at,
+                    modified_at: snippet.modified_at,
+                    fingerprint: snippet.fingerprint,
+                    fragments,
+                    content_bytes,
+                    package_path: snippet.package_path,
+                }
+            })
+            .collect();
+        Self::new(
+            snapshot.library,
+            snapshot.root,
+            snippets,
+            snapshot.folders,
+            snapshot.tags,
+        )
+    }
+
+    fn sorted_ids(&self) -> &[u128] {
+        self.sorted_ids.0.get_or_init(|| {
+            build_sorted_ids(
+                self.snippets.iter().map(|snippet| snippet.id),
+                self.snippets.len(),
+            )
+        })
+    }
+
+    /// The shortest prefix of the snippet's simple UUID that no other live snippet
+    /// shares, never shorter than 8 hex digits.
+    pub fn citation_prefix(&self, id: Uuid) -> String {
+        citation_prefix_from_sorted_ids(self.sorted_ids(), id)
     }
 }
 
@@ -347,6 +498,8 @@ pub struct CatalogSnapshot {
     pub tags: Vec<String>,
     #[serde(skip)]
     index: LazyCatalogIndex,
+    #[serde(skip)]
+    trigrams: LazyTrigramIndex,
 }
 
 impl CatalogSnapshot {
@@ -364,7 +517,17 @@ impl CatalogSnapshot {
             folders,
             tags,
             index: LazyCatalogIndex::default(),
+            trigrams: LazyTrigramIndex::default(),
         }
+    }
+
+    pub(crate) fn with_trigrams(mut self, trigrams: Arc<crate::cache::TrigramIndex>) -> Self {
+        self.trigrams = LazyTrigramIndex(Some(trigrams));
+        self
+    }
+
+    pub(crate) fn trigrams(&self) -> Option<&Arc<crate::cache::TrigramIndex>> {
+        self.trigrams.0.as_ref()
     }
 
     fn index(&self) -> &CatalogIndex {
@@ -377,6 +540,7 @@ impl CatalogSnapshot {
     /// direct mutations to `self.snippets`.
     pub fn invalidate_index(&mut self) {
         self.index = LazyCatalogIndex::default();
+        self.trigrams = LazyTrigramIndex::default();
     }
 
     pub fn get(&self, id: Uuid) -> Option<&Snippet> {
@@ -390,27 +554,7 @@ impl CatalogSnapshot {
     /// shares, never shorter than 8 hex digits. This is what `Y` copies and what the
     /// `citation` JSON field reports, so `snip show <citation>` always resolves.
     pub fn citation_prefix(&self, id: Uuid) -> String {
-        let own = id.as_u128();
-        let sorted_ids = &self.index().sorted_ids;
-        let (pred, succ) = match sorted_ids.binary_search(&own) {
-            Ok(pos) => (
-                pos.checked_sub(1).map(|index| sorted_ids[index]),
-                sorted_ids.get(pos + 1).copied(),
-            ),
-            Err(insert) => (
-                insert.checked_sub(1).map(|index| sorted_ids[index]),
-                sorted_ids.get(insert).copied(),
-            ),
-        };
-        let shared = [pred, succ]
-            .into_iter()
-            .flatten()
-            .map(|other| ((own ^ other).leading_zeros() / 4) as usize)
-            .max()
-            .unwrap_or(0);
-        let length = (shared + 1).clamp(8, 32);
-        let mut buf = [0u8; 32];
-        id.simple().encode_lower(&mut buf)[..length].to_owned()
+        citation_prefix_from_sorted_ids(&self.index().sorted_ids, id)
     }
 }
 
@@ -720,11 +864,15 @@ mod tests {
     fn catalog_snapshot_serialization_skips_lazy_index() {
         let id = Uuid::from_u128(0x1111_1111_0000_0000_0000_0000_0000_0001);
         let catalog = test_catalog(&[id]);
+        let trigrams = Arc::new(crate::cache::TrigramIndex::build(&catalog.snippets));
+        let catalog = catalog.with_trigrams(trigrams);
+        assert!(catalog.trigrams().is_some());
         let before = serde_json::to_value(&catalog).unwrap();
         assert!(catalog.get(id).is_some());
         let after = serde_json::to_value(&catalog).unwrap();
         assert_eq!(before, after);
         assert!(after.get("index").is_none());
+        assert!(after.get("trigrams").is_none());
     }
 
     #[test]
@@ -733,13 +881,17 @@ mod tests {
         let second = Uuid::from_u128(0x937c_aecb_a222_4000_8000_0000_0000_0002);
         let added = Uuid::from_u128(0x937c_aecb_a333_4000_8000_0000_0000_0003);
 
-        let mut original = test_catalog(&[first]);
+        let initial = test_catalog(&[first]);
+        let trigrams = Arc::new(crate::cache::TrigramIndex::build(&initial.snippets));
+        let mut original = initial.with_trigrams(trigrams);
         // Populate the lazy index on `original` before cloning.
         assert_eq!(original.get(first).map(|snippet| snippet.id), Some(first));
         assert_eq!(original.citation_prefix(first), "937caecb");
+        assert!(original.trigrams().is_some());
 
-        // Cloning drops the cached index so mutating `cloned.snippets` rebuilds cleanly.
+        // Cloning drops the cached index and trigrams so mutating `cloned.snippets` rebuilds cleanly.
         let mut cloned = original.clone();
+        assert!(cloned.trigrams().is_none());
         cloned.snippets.extend(test_catalog(&[second]).snippets);
         assert_eq!(cloned.get(second).map(|snippet| snippet.id), Some(second));
         assert_eq!(cloned.citation_prefix(first), "937caecba1");
@@ -749,6 +901,7 @@ mod tests {
         original.snippets.clear();
         original.snippets.extend(test_catalog(&[added]).snippets);
         original.invalidate_index();
+        assert!(original.trigrams().is_none());
         assert!(original.get(first).is_none());
         assert_eq!(original.get(added).map(|snippet| snippet.id), Some(added));
         assert_eq!(original.citation_prefix(added), "937caecb");

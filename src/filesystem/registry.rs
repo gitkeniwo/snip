@@ -1,5 +1,6 @@
 use std::collections::HashSet;
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read as _;
 use uuid::Uuid;
 
 use crate::domain::{SCHEMA_VERSION, TagDefinition, TagRegistry};
@@ -11,21 +12,48 @@ use super::paths::normalize_tags;
 
 impl Library {
     pub fn tag_registry(&self) -> Result<TagRegistry> {
+        self.tag_registry_with_stat().map(|(registry, _)| registry)
+    }
+
+    pub(crate) fn tag_registry_with_stat(
+        &self,
+    ) -> Result<(TagRegistry, Option<crate::cache::FsStat>)> {
         let path = self.root.join("tags.toml");
-        if !path.exists() {
-            return Ok(TagRegistry {
-                schema_version: SCHEMA_VERSION,
-                tags: Vec::new(),
-                extra: toml::Table::new(),
-            });
-        }
-        let registry: TagRegistry =
-            toml::from_str(&fs::read_to_string(&path).map_err(|error| {
-                SnipError::validation(format!("cannot read {}: {error}", path.display()))
-            })?)
-            .map_err(|error| {
-                SnipError::validation(format!("cannot parse {}: {error}", path.display()))
-            })?;
+        let empty = || TagRegistry {
+            schema_version: SCHEMA_VERSION,
+            tags: Vec::new(),
+            extra: toml::Table::new(),
+        };
+        let (text, stat) = match fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok((empty(), None));
+            }
+            Ok(metadata) if !metadata.file_type().is_symlink() => {
+                let mut file = File::open(&path).map_err(|error| {
+                    SnipError::validation(format!("cannot read {}: {error}", path.display()))
+                })?;
+                let file_meta = file.metadata().map_err(|error| {
+                    SnipError::validation(format!("cannot read {}: {error}", path.display()))
+                })?;
+                let mut text = String::new();
+                file.read_to_string(&mut text).map_err(|error| {
+                    SnipError::validation(format!("cannot read {}: {error}", path.display()))
+                })?;
+                (text, Some(crate::cache::FsStat::from_metadata(&file_meta)))
+            }
+            _ => {
+                if !path.exists() {
+                    return Ok((empty(), None));
+                }
+                let text = fs::read_to_string(&path).map_err(|error| {
+                    SnipError::validation(format!("cannot read {}: {error}", path.display()))
+                })?;
+                (text, None)
+            }
+        };
+        let registry: TagRegistry = toml::from_str(&text).map_err(|error| {
+            SnipError::validation(format!("cannot parse {}: {error}", path.display()))
+        })?;
         validate_schema(registry.schema_version, &path)?;
         let mut seen_names = HashSet::new();
         let mut seen_ids = HashSet::new();
@@ -51,7 +79,7 @@ impl Library {
                 )));
             }
         }
-        Ok(registry)
+        Ok((registry, stat))
     }
 
     pub fn write_tag_registry(&self, registry: &TagRegistry) -> Result<()> {

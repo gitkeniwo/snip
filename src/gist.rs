@@ -102,8 +102,7 @@ pub fn find(snippet: &Snippet) -> Option<&RemoteRecord> {
 
 pub fn push(library: &Library, selector: &str, options: &PushOptions) -> Result<PushOutcome> {
     let _lock = library.lock()?;
-    let catalog = library.scan()?;
-    let snippet = library.resolve_snippet(&catalog, selector)?.clone();
+    let snippet = library.resolve_one(selector)?;
     if let Some(hash) = &options.if_hash {
         ensure_hash(&snippet, Some(&Fingerprint::expected(hash)?))?;
     }
@@ -187,8 +186,7 @@ pub fn push(library: &Library, selector: &str, options: &PushOptions) -> Result<
 
 pub fn attach(library: &Library, selector: &str, gist: &str) -> Result<Snippet> {
     let _lock = library.lock()?;
-    let catalog = library.scan()?;
-    let snippet = library.resolve_snippet(&catalog, selector)?.clone();
+    let snippet = library.resolve_one(selector)?;
     if let Some(existing) = find(&snippet) {
         return Err(SnipError::conflict(format!(
             "snippet {} is already linked to gist {}",
@@ -340,8 +338,7 @@ where
     F: FnOnce(&RemoteRecord) -> Result<()>,
 {
     let _lock = library.lock()?;
-    let catalog = library.scan()?;
-    let snippet = library.resolve_snippet(&catalog, selector)?.clone();
+    let snippet = library.resolve_one(selector)?;
     let record = find(&snippet).cloned().ok_or_else(|| {
         SnipError::not_found(format!("snippet {} has no gist", snippet.title))
             .with_hint("run: snip gist push <selector>")

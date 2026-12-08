@@ -4,7 +4,9 @@ use serde_json::json;
 use snip::Library;
 use snip::budget::{LineRange, cut, human_bytes, select_lines};
 use snip::config::{AppConfig, PreviewRenderSetting};
-use snip::domain::{CatalogSnapshot, FolderFilter, Snippet, folder_label, timestamp_seconds};
+use snip::domain::{
+    FolderFilter, MetadataCatalog, Snippet, SnippetMeta, folder_label, timestamp_seconds,
+};
 use snip::error::{Result, SnipError};
 use snip::render::{RenderMode, preview};
 use snip::search::{MemoryIndex, SearchIndex, SearchQuery};
@@ -20,7 +22,7 @@ use crate::cli::{
 };
 
 pub fn command_info(library: &Library, output: OutputMode) -> Result<()> {
-    let catalog = library.scan()?;
+    let catalog = library.scan_metadata()?;
     let value = json!({
         "path": library.root(),
         "format": catalog.library.format,
@@ -31,7 +33,7 @@ pub fn command_info(library: &Library, output: OutputMode) -> Result<()> {
         "snippets": catalog.snippets.len(),
         "folders": catalog.folders.len(),
         "tags": catalog.tags.len(),
-        "fragments": catalog.snippets.iter().map(|snippet| snippet.loaded_fragments.len()).sum::<usize>(),
+        "fragments": catalog.snippets.iter().map(|snippet| snippet.fragments).sum::<usize>(),
         "trash": trash_count(library)?,
     });
     if output == OutputMode::Human {
@@ -56,16 +58,16 @@ pub fn command_info(library: &Library, output: OutputMode) -> Result<()> {
 }
 
 pub fn command_list(library: &Library, args: &FilterArgs, output: OutputMode) -> Result<()> {
-    let catalog = library.scan()?;
-    let mut snippets = filter_snippets(&catalog, args.folder_filter(), args.tag.as_deref());
-    snippets.sort_by(|left, right| args.sort.compare(left, right));
+    let catalog = library.scan_metadata()?;
+    let mut snippets = filter_snippet_metas(&catalog, args.folder_filter(), args.tag.as_deref());
+    snippets.sort_by(|left, right| args.sort.compare_meta(left, right));
     let rows = snippets
         .iter()
         .map(|snippet| {
             if args.brief {
-                snippet_brief(snippet, &catalog)
+                snippet_meta_brief(snippet, &catalog)
             } else {
-                snippet_summary(snippet, &catalog)
+                snippet_meta_summary(snippet, &catalog)
             }
         })
         .collect::<Vec<_>>();
@@ -88,8 +90,6 @@ pub fn command_list(library: &Library, args: &FilterArgs, output: OutputMode) ->
 }
 
 pub fn command_search(library: &Library, args: &SearchArgs, output: OutputMode) -> Result<()> {
-    let catalog = Arc::new(library.scan()?);
-    let index = MemoryIndex::new(Arc::clone(&catalog));
     let query = SearchQuery::new(&args.query, args.regex)?
         .folder(args.folder_filter())
         .tag(args.tag.as_deref())
@@ -97,7 +97,7 @@ pub fn command_search(library: &Library, args: &SearchArgs, output: OutputMode) 
         .context_lines(args.context)
         .limit(if args.brief { None } else { args.limit });
     if args.brief {
-        let brief = index.search_brief(&query, args.limit);
+        let brief = snip::search::search_brief(library, &query, args.limit)?;
         match output {
             OutputMode::Human => {
                 for hit in &brief.results {
@@ -137,6 +137,8 @@ pub fn command_search(library: &Library, args: &SearchArgs, output: OutputMode) 
         }
         return Ok(());
     }
+    let catalog = Arc::new(library.scan()?);
+    let index = MemoryIndex::new(Arc::clone(&catalog));
     let results = index.search(&query);
     if output == OutputMode::Human {
         for result in results {
@@ -178,28 +180,11 @@ pub fn command_search(library: &Library, args: &SearchArgs, output: OutputMode) 
     Ok(())
 }
 
-/// Resolves `<snippet>[#n]` plus an optional `--fragment`, rejecting a fragment given twice.
-pub(crate) fn resolve_cited<'a>(
-    library: &Library,
-    catalog: &'a CatalogSnapshot,
-    selector: &str,
-    explicit: Option<&str>,
-) -> Result<(&'a Snippet, Option<String>)> {
-    let (snippet, cited) = library.resolve_citation(catalog, selector)?;
-    if cited.is_some() && explicit.is_some() {
-        return Err(SnipError::usage(
-            "fragment given twice (`#n` and `--fragment`)",
-        ));
-    }
-    Ok((snippet, cited.or(explicit).map(str::to_owned)))
-}
-
 pub fn command_show(library: &Library, args: &ShowArgs, output: OutputMode) -> Result<()> {
-    let catalog = library.scan()?;
-    let (snippet, cited) = library.resolve_citation(&catalog, &args.selector)?;
+    let (snippet, cited, citation) = library.resolve_one_citation(&args.selector)?;
     let cited_index = match cited {
         Some(selector) => {
-            let fragment = library.resolve_fragment(snippet, Some(selector))?;
+            let fragment = library.resolve_fragment(&snippet, Some(&selector))?;
             snippet
                 .loaded_fragments
                 .iter()
@@ -208,7 +193,7 @@ pub fn command_show(library: &Library, args: &ShowArgs, output: OutputMode) -> R
         None => None,
     };
     if let Some(budget) = args.budget() {
-        return show_budgeted(&catalog, snippet, cited_index, budget, output);
+        return show_budgeted(&citation, &snippet, cited_index, budget, output);
     }
     if output == OutputMode::Human {
         println!("ID: {}", snippet.id);
@@ -244,8 +229,8 @@ pub fn command_show(library: &Library, args: &ShowArgs, output: OutputMode) -> R
             }
         }
     } else {
-        let mut value = serde_json::to_value(snippet)?;
-        value["citation"] = json!(catalog.citation_prefix(snippet.id));
+        let mut value = serde_json::to_value(&snippet)?;
+        value["citation"] = json!(citation);
         if let Some(index) = cited_index {
             value["cited_fragment"] = json!(index + 1);
         }
@@ -267,7 +252,7 @@ fn spend<'a>(text: &'a str, remaining: &mut usize) -> &'a str {
 }
 
 fn show_budgeted(
-    catalog: &CatalogSnapshot,
+    citation: &str,
     snippet: &Snippet,
     cited_index: Option<usize>,
     budget: usize,
@@ -358,10 +343,7 @@ fn show_budgeted(
         .collect::<Vec<_>>();
     let mut view = serde_json::Map::new();
     view.insert("id".into(), json!(snippet.id));
-    view.insert(
-        "citation".into(),
-        json!(catalog.citation_prefix(snippet.id)),
-    );
+    view.insert("citation".into(), json!(citation));
     if let Some(index) = cited_index {
         view.insert("cited_fragment".into(), json!(index + 1));
     }
@@ -393,10 +375,9 @@ fn show_budgeted(
 
 pub fn command_cat(library: &Library, args: &CatArgs) -> Result<()> {
     let range = args.lines.as_deref().map(LineRange::parse).transpose()?;
-    let catalog = library.scan()?;
     let (snippet, selected) =
-        resolve_cited(library, &catalog, &args.selector, args.fragment.as_deref())?;
-    let fragment = library.resolve_fragment(snippet, selected.as_deref())?;
+        library.resolve_one_with_fragment(&args.selector, args.fragment.as_deref())?;
+    let fragment = library.resolve_fragment(&snippet, selected.as_deref())?;
     if selected.is_none() && snippet.loaded_fragments.len() > 1 {
         let count = snippet.loaded_fragments.len();
         eprintln!("note: snippet has {count} fragments; printed 1/{count} (use --fragment N)");
@@ -445,8 +426,7 @@ pub fn command_preview(
     color: ColorMode,
     config: &AppConfig,
 ) -> Result<()> {
-    let catalog = library.scan()?;
-    let snippet = library.resolve_snippet(&catalog, &args.selector)?;
+    let snippet = library.resolve_one(&args.selector)?;
     let render = args.render.unwrap_or(match config.preview_render {
         Some(PreviewRenderSetting::Plain) => RenderArg::Plain,
         Some(PreviewRenderSetting::Html) => RenderArg::Html,
@@ -462,7 +442,7 @@ pub fn command_preview(
         ColorMode::Never => false,
         ColorMode::Auto => io::stdout().is_terminal(),
     };
-    let rendered = preview(snippet, mode, use_color)?;
+    let rendered = preview(&snippet, mode, use_color)?;
     let use_pager = if args.pager {
         true
     } else if args.no_pager {
@@ -485,8 +465,7 @@ pub fn resolve_managed_path(
     readme: bool,
     fragment: Option<&str>,
 ) -> Result<PathBuf> {
-    let catalog = library.scan()?;
-    let (snippet, cited) = library.resolve_citation(&catalog, selector)?;
+    let (snippet, cited, _) = library.resolve_one_citation(selector)?;
     if cited.is_some() && (metadata || readme) {
         return Err(SnipError::usage(
             "`#n` names a fragment; it cannot be combined with --readme/--metadata",
@@ -497,14 +476,14 @@ pub fn resolve_managed_path(
             "fragment given twice (`#n` and `--fragment`)",
         ));
     }
-    let fragment = cited.or(fragment);
+    let fragment = cited.as_deref().or(fragment);
     Ok(if metadata {
         snippet.package_path.join("snippet.toml")
     } else if readme {
         snippet.package_path.join("README.md")
     } else if let Some(fragment) = fragment {
         library
-            .resolve_fragment(snippet, Some(fragment))?
+            .resolve_fragment(&snippet, Some(fragment))?
             .absolute_path
             .clone()
     } else {
@@ -558,11 +537,11 @@ pub fn command_open(
     Ok(())
 }
 
-fn filter_snippets<'a>(
-    catalog: &'a CatalogSnapshot,
+fn filter_snippet_metas<'a>(
+    catalog: &'a MetadataCatalog,
     folder: Option<FolderFilter<'_>>,
     tag: Option<&str>,
-) -> Vec<&'a Snippet> {
+) -> Vec<&'a SnippetMeta> {
     catalog
         .snippets
         .iter()
@@ -578,8 +557,17 @@ fn filter_snippets<'a>(
         .collect()
 }
 
-fn snippet_brief(snippet: &&Snippet, catalog: &CatalogSnapshot) -> serde_json::Value {
-    let mut brief = snippet_brief_fields(snippet);
+fn snippet_meta_brief(snippet: &SnippetMeta, catalog: &MetadataCatalog) -> serde_json::Value {
+    let mut brief = snippet_brief_json(
+        snippet.id,
+        &snippet.title,
+        &snippet.folder,
+        &snippet.tags,
+        snippet.fragments,
+        snippet.content_bytes,
+        snippet.fingerprint.short(),
+        snippet.modified_at.as_deref(),
+    );
     brief["citation"] = json!(catalog.citation_prefix(snippet.id));
     brief
 }
@@ -587,19 +575,42 @@ fn snippet_brief(snippet: &&Snippet, catalog: &CatalogSnapshot) -> serde_json::V
 /// The brief row without its citation, which needs the whole catalog. Mutation
 /// results use this directly rather than rescanning the library after a write.
 pub(super) fn snippet_brief_fields(snippet: &Snippet) -> serde_json::Value {
+    snippet_brief_json(
+        snippet.id,
+        &snippet.title,
+        &snippet.folder,
+        &snippet.tags,
+        snippet.loaded_fragments.len(),
+        snippet.content_bytes(),
+        snippet.fingerprint.short(),
+        snippet.modified_at.as_deref(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn snippet_brief_json(
+    id: uuid::Uuid,
+    title: &str,
+    folder: &str,
+    tags: &[String],
+    fragments: usize,
+    bytes: usize,
+    fingerprint: &str,
+    modified_at: Option<&str>,
+) -> serde_json::Value {
     json!({
-        "id": snippet.id,
-        "title": snippet.title,
-        "folder": snippet.folder,
-        "tags": snippet.tags,
-        "fragments": snippet.loaded_fragments.len(),
-        "bytes": snippet.content_bytes(),
-        "fingerprint": snippet.fingerprint.short(),
-        "modified_at": timestamp_seconds(snippet.modified_at.as_deref()),
+        "id": id,
+        "title": title,
+        "folder": folder,
+        "tags": tags,
+        "fragments": fragments,
+        "bytes": bytes,
+        "fingerprint": fingerprint,
+        "modified_at": timestamp_seconds(modified_at),
     })
 }
 
-fn snippet_summary(snippet: &&Snippet, catalog: &CatalogSnapshot) -> serde_json::Value {
+fn snippet_meta_summary(snippet: &SnippetMeta, catalog: &MetadataCatalog) -> serde_json::Value {
     json!({
         "id": snippet.id,
         "citation": catalog.citation_prefix(snippet.id),
@@ -611,7 +622,7 @@ fn snippet_summary(snippet: &&Snippet, catalog: &CatalogSnapshot) -> serde_json:
         "created_at": snippet.created_at,
         "modified_at": snippet.modified_at,
         "fingerprint": snippet.fingerprint,
-        "fragments": snippet.fragments.len(),
+        "fragments": snippet.fragments,
         "path": snippet.package_path,
     })
 }
