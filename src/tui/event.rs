@@ -11,6 +11,20 @@ use crate::git::ActionOutcome;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AppEvent {
     FsChanged,
+    GitProbed {
+        repo: std::result::Result<crate::git::Repo, crate::git::Unavailable>,
+        status: Option<std::result::Result<crate::git::Status, String>>,
+        elapsed: Duration,
+    },
+    GitStatusRefreshed {
+        outcome: std::result::Result<crate::git::Status, String>,
+        elapsed: Duration,
+    },
+    GitAutoCommitted {
+        outcome: std::result::Result<(), String>,
+        status: Option<std::result::Result<crate::git::Status, String>>,
+        elapsed: Duration,
+    },
     GitFinished(GitTaskResult),
     GistFinished(GistTaskResult),
 }

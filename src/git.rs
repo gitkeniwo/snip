@@ -28,7 +28,7 @@ pub enum Unavailable {
     ProbeFailed { message: String },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Repo {
     pub root: PathBuf,
     pub git_dir: PathBuf,

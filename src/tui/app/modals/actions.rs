@@ -26,7 +26,7 @@ impl App {
         };
         let message = match action {
             ModalAction::RenameSnippet { id } => {
-                edit_snippet(
+                let (updated, _) = edit_snippet(
                     &self.library,
                     &id.to_string(),
                     &EditOptions {
@@ -34,14 +34,15 @@ impl App {
                         ..EditOptions::default()
                     },
                 )?;
-                "snippet renamed".to_owned()
+                self.apply_snippet_update(updated);
+                return Ok((Vec::new(), "snippet renamed".to_owned()));
             }
             ModalAction::RenameFragment { id, fragment_index } => {
                 let title = input()?;
                 if title.is_empty() {
                     return Err(SnipError::usage("fragment title cannot be empty"));
                 }
-                edit_fragment(
+                let (updated, _) = edit_fragment(
                     &self.library,
                     &id.to_string(),
                     &(fragment_index + 1).to_string(),
@@ -50,20 +51,22 @@ impl App {
                         ..FragmentEditOptions::default()
                     },
                 )?;
-                "fragment renamed".to_owned()
+                self.apply_snippet_update(updated);
+                return Ok((Vec::new(), "fragment renamed".to_owned()));
             }
             ModalAction::DeleteFragment { id, fragment_index } => {
-                remove_fragment(
+                let (updated, _) = remove_fragment(
                     &self.library,
                     &id.to_string(),
                     &(fragment_index + 1).to_string(),
                     None,
                     false,
                 )?;
-                "fragment deleted".to_owned()
+                self.apply_snippet_update(updated);
+                return Ok((Vec::new(), "fragment deleted".to_owned()));
             }
             ModalAction::MoveSnippet { id } => {
-                edit_snippet(
+                let (updated, _) = edit_snippet(
                     &self.library,
                     &id.to_string(),
                     &EditOptions {
@@ -71,7 +74,8 @@ impl App {
                         ..EditOptions::default()
                     },
                 )?;
-                "snippet moved".to_owned()
+                self.apply_snippet_update(updated);
+                return Ok((Vec::new(), "snippet moved".to_owned()));
             }
             ModalAction::EditTags { id } => {
                 let tags = input()?
@@ -80,7 +84,7 @@ impl App {
                     .filter(|tag| !tag.is_empty())
                     .map(ToOwned::to_owned)
                     .collect::<Vec<_>>();
-                edit_snippet(
+                let (updated, _) = edit_snippet(
                     &self.library,
                     &id.to_string(),
                     &EditOptions {
@@ -88,10 +92,11 @@ impl App {
                         ..EditOptions::default()
                     },
                 )?;
-                "tags updated".to_owned()
+                self.apply_snippet_update(updated);
+                return Ok((Vec::new(), "tags updated".to_owned()));
             }
             ModalAction::EditLanguage { id, fragment_index } => {
-                edit_snippet(
+                let (updated, _) = edit_snippet(
                     &self.library,
                     &id.to_string(),
                     &EditOptions {
@@ -100,11 +105,13 @@ impl App {
                         ..EditOptions::default()
                     },
                 )?;
-                "language updated".to_owned()
+                self.apply_snippet_update(updated);
+                return Ok((Vec::new(), "language updated".to_owned()));
             }
             ModalAction::DeleteSnippet { id } => {
                 delete_snippet(&self.library, &id.to_string(), None, false)?;
-                "snippet moved to trash".to_owned()
+                self.apply_snippet_delete(id);
+                return Ok((Vec::new(), "snippet moved to trash".to_owned()));
             }
             ModalAction::ForceEdit(request) => {
                 return Ok((vec![Effect::ForceSave(request)], String::new()));

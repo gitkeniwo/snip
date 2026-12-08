@@ -67,7 +67,7 @@ pub fn run(library: Library, config: &AppConfig) -> Result<()> {
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
     let (keymap, key_diagnostics) = crate::keys::Keymap::load()?;
     let key_error_count = key_error_count(&key_diagnostics);
-    let mut app = App::new_with_keymap(
+    let mut app = App::new_for_tui(
         library,
         config,
         persist::SessionState::load(),
@@ -77,56 +77,67 @@ pub fn run(library: Library, config: &AppConfig) -> Result<()> {
     let (sender, receiver) = mpsc::channel();
     app.set_git_sender(sender.clone());
     app.set_gist_sender(sender.clone());
-    app.spawn_auto_pull();
+    app.spawn_git_probe();
     let _watcher = event::start_watcher(app.library.root(), sender)?;
 
+    let mut needs_redraw = true;
     while !app.should_quit {
-        terminal.draw(|frame| ui::draw(frame, &mut app))?;
+        if needs_redraw {
+            terminal.draw(|frame| ui::draw(frame, &mut app))?;
+            needs_redraw = false;
+        }
         let mut effects = Vec::new();
         if terminal_event::poll(Duration::from_millis(120))? {
-            match terminal_event::read()? {
-                Event::Key(key) if key.kind == ratatui::crossterm::event::KeyEventKind::Press => {
-                    effects.extend(app.handle_key(key));
+            loop {
+                match terminal_event::read()? {
+                    Event::Key(key)
+                        if key.kind == ratatui::crossterm::event::KeyEventKind::Press =>
+                    {
+                        effects.extend(app.handle_key(key));
+                        needs_redraw = true;
+                    }
+                    Event::Mouse(mouse) => {
+                        effects.extend(app.handle_mouse(mouse));
+                        needs_redraw = true;
+                    }
+                    Event::Resize(_, _) => {
+                        needs_redraw = true;
+                    }
+                    _ => {}
                 }
-                Event::Mouse(mouse) => effects.extend(app.handle_mouse(mouse)),
-                _ => {}
+                if !effects.is_empty()
+                    || app.should_quit
+                    || app.pending_quit
+                    || !terminal_event::poll(Duration::ZERO)?
+                {
+                    break;
+                }
             }
         }
         let mut dirty = false;
         while let Ok(event) = receiver.try_recv() {
             handle_app_event(&mut app, event, &mut dirty);
+            needs_redraw = true;
         }
         // `pending_quit` also marks an already-queued quit backup. Only the
         // background-push form has no manual Git operation queued yet.
         if app.pending_quit && !app.git.operation_queued {
-            if app.git.push_in_flight
-                || app.git.pull_in_flight
-                || app.git.fetch_in_flight
-                || app.gist.in_flight
-            {
-                app.set_status(
-                    if app.gist.in_flight {
-                        "finishing gist operation…"
-                    } else {
-                        "finishing background Git task…"
-                    },
-                    StatusLevel::Info,
-                );
+            if app.has_blocking_background_task() {
+                app.set_status(app.blocking_quit_message(), StatusLevel::Info);
                 terminal.draw(|frame| ui::draw(frame, &mut app))?;
+                needs_redraw = false;
                 let deadline = Instant::now() + Duration::from_secs(5);
                 loop {
                     let remaining = deadline.saturating_duration_since(Instant::now());
                     match receiver.recv_timeout(remaining) {
-                        Ok(event::AppEvent::FsChanged) => dirty = true,
-                        Ok(event::AppEvent::GitFinished(result)) => {
-                            app.handle_git_task(result);
-                            effects.extend(app.resume_quit_after_push());
-                            break;
-                        }
-                        Ok(event::AppEvent::GistFinished(result)) => {
-                            app.handle_gist_task(result);
-                            effects.extend(app.resume_quit_after_push());
-                            break;
+                        Ok(event) => {
+                            let finished_bg = !matches!(event, event::AppEvent::FsChanged);
+                            handle_app_event(&mut app, event, &mut dirty);
+                            needs_redraw = true;
+                            if finished_bg && !app.has_blocking_background_task() {
+                                effects.extend(app.resume_quit_after_push());
+                                break;
+                            }
                         }
                         Err(
                             mpsc::RecvTimeoutError::Timeout | mpsc::RecvTimeoutError::Disconnected,
@@ -141,19 +152,33 @@ pub fn run(library: Library, config: &AppConfig) -> Result<()> {
                 }
             } else {
                 effects.extend(app.resume_quit_after_push());
+                needs_redraw = true;
             }
         }
-        if dirty && let Err(error) = app.rescan() {
-            app.set_status(error.to_string(), StatusLevel::Error);
+        if dirty {
+            if let Err(error) = app.rescan() {
+                app.set_status(error.to_string(), StatusLevel::Error);
+            }
+            needs_redraw = true;
         }
-        app.tick_status();
-        if let Err(error) = app.tick_theme() {
-            app.set_status(error.to_string(), StatusLevel::Error);
+        if app.tick_status_changed() {
+            needs_redraw = true;
+        }
+        match app.tick_theme_changed() {
+            Ok(true) => needs_redraw = true,
+            Ok(false) => {}
+            Err(error) => {
+                app.set_status(error.to_string(), StatusLevel::Error);
+                needs_redraw = true;
+            }
         }
         app.tick_git();
         app.tick_auto_backup();
-        for effect in effects {
-            execute_effect(effect, &mut app, &mut terminal, &mut guard)?;
+        if !effects.is_empty() {
+            for effect in effects {
+                execute_effect(effect, &mut app, &mut terminal, &mut guard)?;
+            }
+            needs_redraw = true;
         }
     }
     let _ = app.session_state().save();
@@ -163,6 +188,19 @@ pub fn run(library: Library, config: &AppConfig) -> Result<()> {
 fn handle_app_event(app: &mut App, event: event::AppEvent, dirty: &mut bool) {
     match event {
         event::AppEvent::FsChanged => *dirty = true,
+        event::AppEvent::GitProbed {
+            repo,
+            status,
+            elapsed,
+        } => app.handle_git_probed(repo, status, elapsed),
+        event::AppEvent::GitStatusRefreshed { outcome, elapsed } => {
+            app.handle_git_status_refreshed(outcome, elapsed)
+        }
+        event::AppEvent::GitAutoCommitted {
+            outcome,
+            status,
+            elapsed,
+        } => app.handle_git_auto_committed(outcome, status, elapsed),
         event::AppEvent::GitFinished(result) => app.handle_git_task(result),
         event::AppEvent::GistFinished(result) => app.handle_gist_task(result),
     }
@@ -351,5 +389,66 @@ impl Drop for PanicHookGuard {
     fn drop(&mut self) {
         let previous = Arc::clone(&self.previous);
         panic::set_hook(Box::new(move |info| previous(info)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn handle_app_event_routes_fs_and_async_git_events() {
+        let temporary = tempfile::tempdir().unwrap();
+        let library = Library::init(&temporary.path().join("EventRouting.sniplib"), None).unwrap();
+        let mut app = App::new_for_tui(
+            library,
+            &AppConfig::default(),
+            persist::SessionState::default(),
+            crate::keys::Keymap::defaults(),
+            0,
+        )
+        .unwrap();
+
+        let mut dirty = false;
+        handle_app_event(&mut app, event::AppEvent::FsChanged, &mut dirty);
+        assert!(dirty);
+
+        handle_app_event(
+            &mut app,
+            event::AppEvent::GitProbed {
+                repo: Err(crate::git::Unavailable::NotARepository),
+                status: None,
+                elapsed: Duration::from_millis(5),
+            },
+            &mut dirty,
+        );
+        assert!(matches!(
+            app.git.unavailable,
+            Some(crate::git::Unavailable::NotARepository)
+        ));
+
+        handle_app_event(
+            &mut app,
+            event::AppEvent::GitStatusRefreshed {
+                outcome: Err("transient status error".to_owned()),
+                elapsed: Duration::from_millis(300),
+            },
+            &mut dirty,
+        );
+        assert_eq!(app.git.error.as_deref(), Some("transient status error"));
+        assert_eq!(app.git.interval, Duration::from_secs(30));
+
+        app.git.auto_commit_in_flight = true;
+        handle_app_event(
+            &mut app,
+            event::AppEvent::GitAutoCommitted {
+                outcome: Err("commit blocked".to_owned()),
+                status: None,
+                elapsed: Duration::from_millis(10),
+            },
+            &mut dirty,
+        );
+        assert!(!app.git.auto_commit_in_flight);
+        assert_eq!(app.git.last_commit_error.as_deref(), Some("commit blocked"));
     }
 }
