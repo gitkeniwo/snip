@@ -2,7 +2,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, List, ListItem};
+use ratatui::widgets::{Block, List, ListItem, ListState};
 
 use super::app::App;
 use super::bottom_bar;
@@ -189,20 +189,54 @@ fn draw_list(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     } else {
         format!("Results ({})", app.visible.len())
     };
+    let block = widgets::pane_block(&title, app.focus == Pane::List, app.theme);
+    let inner_area = block.inner(area);
+    let highlight_style = if app.focus == Pane::List {
+        app.theme.selected()
+    } else {
+        Style::default()
+    };
+    if inner_area.is_empty() || app.visible.is_empty() {
+        let list = List::new(Vec::<ListItem<'static>>::new())
+            .block(block)
+            .highlight_style(highlight_style)
+            .highlight_symbol(" ");
+        frame.render_stateful_widget(list, area, &mut app.list_state);
+        return;
+    }
+
+    let len = app.visible.len();
+    if app.list_state.selected().is_some_and(|s| s >= len) {
+        app.list_state.select(Some(len - 1));
+    }
+    let selected = app.list_state.selected();
+    let inner_height = inner_area.height as usize;
+    let row_height = app.density.row_height() as usize;
+    let viewport_rows = (inner_height / row_height).max(1);
+
+    let mut offset = app.list_state.offset().min(len.saturating_sub(1));
+    if let Some(sel) = selected {
+        if sel < offset {
+            offset = sel;
+        } else if (sel - offset + 1) * row_height > inner_height {
+            offset = sel + 1 - viewport_rows;
+        }
+    }
+    *app.list_state.offset_mut() = offset;
+
+    let start = offset;
+    let end = (offset + viewport_rows + 1).min(len);
+    let local_selected = selected
+        .and_then(|s| s.checked_sub(start))
+        .filter(|&rel| rel < end - start);
+    let mut local_state = ListState::default().with_selected(local_selected);
+
     let content_width = area.width.saturating_sub(3);
-    let list = List::new(snippet_list::items(app, content_width))
-        .block(widgets::pane_block(
-            &title,
-            app.focus == Pane::List,
-            app.theme,
-        ))
-        .highlight_style(if app.focus == Pane::List {
-            app.theme.selected()
-        } else {
-            Style::default()
-        })
+    let list = List::new(snippet_list::visible_items(app, content_width, start..end))
+        .block(block)
+        .highlight_style(highlight_style)
         .highlight_symbol(" ");
-    frame.render_stateful_widget(list, area, &mut app.list_state);
+    frame.render_stateful_widget(list, area, &mut local_state);
 }
 
 #[cfg(test)]
@@ -234,5 +268,121 @@ mod tests {
         assert_ne!(buffer[(0, 0)].bg, app.theme.bar_bg);
         assert_eq!(buffer[(width - 1, height - 1)].bg, app.theme.pill_secondary);
         assert_ne!(buffer[(width - 1, height - 1)].bg, app.theme.bar_bg);
+    }
+
+    #[test]
+    fn virtualized_draw_list_matches_full_list_render_pixel_for_pixel() {
+        use crate::config::TuiDensitySetting;
+        use crate::service::{CreateOptions, create_snippet};
+
+        let temporary = tempfile::tempdir().unwrap();
+        let library =
+            crate::filesystem::Library::init(&temporary.path().join("VirtualList.sniplib"), None)
+                .unwrap();
+        for idx in 0..25 {
+            create_snippet(
+                &library,
+                &CreateOptions {
+                    title: format!("Snippet {idx:02}"),
+                    folder: (idx % 3 == 0).then(|| "Code/Rust".to_owned()),
+                    tags: if idx % 2 == 0 {
+                        vec!["rust".to_owned()]
+                    } else {
+                        Vec::new()
+                    },
+                    pinned: idx == 2,
+                    locked: idx % 5 == 0,
+                    language: "rust".to_owned(),
+                    content: format!("let x = {idx};\n"),
+                    ..CreateOptions::default()
+                },
+            )
+            .unwrap();
+        }
+
+        let mut app = App::new(library, &crate::config::AppConfig::default()).unwrap();
+
+        for density in [TuiDensitySetting::Compact, TuiDensitySetting::Comfortable] {
+            app.density = density;
+            for focus in [Pane::List, Pane::Sidebar] {
+                app.focus = focus;
+                for height in [4u16, 5, 7, 10, 15] {
+                    for (selected, offset) in [
+                        (None, 0),
+                        (Some(0), 0),
+                        (Some(3), 10),
+                        (Some(18), 0),
+                        (Some(24), 5),
+                        (Some(24), 50),
+                    ] {
+                        app.list_state.select(selected);
+                        *app.list_state.offset_mut() = offset;
+
+                        let mut virt_term = Terminal::new(TestBackend::new(40, height)).unwrap();
+                        virt_term
+                            .draw(|frame| draw_list(frame, &mut app, frame.area()))
+                            .unwrap();
+                        let virt_selected = app.list_state.selected();
+                        let virt_offset = app.list_state.offset();
+
+                        let mut full_state = ListState::default().with_selected(selected);
+                        *full_state.offset_mut() = offset;
+                        let mut full_term = Terminal::new(TestBackend::new(40, height)).unwrap();
+                        full_term
+                            .draw(|frame| {
+                                let area = frame.area();
+                                let title = format!("Snippets ({})", app.visible.len());
+                                let highlight_style = if app.focus == Pane::List {
+                                    app.theme.selected()
+                                } else {
+                                    Style::default()
+                                };
+                                app.list_state.select(full_state.selected());
+                                let list = List::new(snippet_list::items(
+                                    &app,
+                                    area.width.saturating_sub(3),
+                                ))
+                                .block(widgets::pane_block(
+                                    &title,
+                                    app.focus == Pane::List,
+                                    app.theme,
+                                ))
+                                .highlight_style(highlight_style)
+                                .highlight_symbol(" ");
+                                frame.render_stateful_widget(list, area, &mut full_state);
+                            })
+                            .unwrap();
+
+                        assert_eq!(
+                            virt_term.backend().buffer(),
+                            full_term.backend().buffer(),
+                            "mismatch for density={density:?} focus={focus:?} height={height} sel={selected:?} off={offset}"
+                        );
+                        assert_eq!(
+                            virt_selected,
+                            full_state.selected(),
+                            "selected mismatch for density={density:?} height={height} sel={selected:?} off={offset}"
+                        );
+                        assert_eq!(
+                            virt_offset,
+                            full_state.offset(),
+                            "offset mismatch for density={density:?} height={height} sel={selected:?} off={offset}"
+                        );
+                    }
+                }
+            }
+        }
+
+        // Out-of-bounds selection is clamped before retained-line rendering.
+        app.focus = Pane::Sidebar;
+        app.density = TuiDensitySetting::Compact;
+        app.list_state.select(Some(99));
+        *app.list_state.offset_mut() = 50;
+        let mut oob_term = Terminal::new(TestBackend::new(40, 4)).unwrap();
+        oob_term
+            .draw(|frame| draw_list(frame, &mut app, frame.area()))
+            .unwrap();
+        assert_eq!(app.list_state.selected(), Some(24));
+        assert_eq!(app.list_state.offset(), 24);
     }
 }

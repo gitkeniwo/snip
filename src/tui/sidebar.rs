@@ -1,30 +1,68 @@
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
 use crate::domain::CatalogSnapshot;
 
 use super::state::{SidebarItem, SidebarRow, SidebarState};
 
 pub fn rebuild(state: &mut SidebarState, catalog: &CatalogSnapshot, trash_count: usize) {
-    let selected_key = state.selected().map(row_key);
+    let selected_item = state.selected().map(|row| row.item.clone());
     if state.expanded.is_empty() {
         state.expanded.extend(catalog.folders.iter().cloned());
     }
 
-    let uncategorized_count = catalog
-        .snippets
-        .iter()
-        .filter(|snippet| snippet.folder.is_empty())
-        .count();
+    let mut uncategorized_count = 0usize;
+    let mut published_count = 0usize;
+    let mut folder_counts: HashMap<&str, usize> = HashMap::new();
+    let mut tag_counts: HashMap<String, usize> = HashMap::new();
+    let mut seen_tags: Vec<String> = Vec::new();
 
-    let published_count = catalog
-        .snippets
-        .iter()
-        .filter(|snippet| crate::gist::find(snippet).is_some())
-        .count();
+    for snippet in &catalog.snippets {
+        if snippet.folder.is_empty() {
+            uncategorized_count += 1;
+        } else {
+            *folder_counts.entry(snippet.folder.as_str()).or_insert(0) += 1;
+            for pos in memchr::memchr_iter(b'/', snippet.folder.as_bytes()) {
+                *folder_counts.entry(&snippet.folder[..pos]).or_insert(0) += 1;
+            }
+        }
+        if crate::gist::find(snippet).is_some() {
+            published_count += 1;
+        }
+        match snippet.tags.as_slice() {
+            [] => {}
+            [single] => {
+                let lower = to_lowercase_cow(single);
+                increment_lower_tag_count(&mut tag_counts, lower.as_ref());
+            }
+            many => {
+                seen_tags.clear();
+                for tag in many {
+                    let lower = to_lowercase_cow(tag);
+                    if !seen_tags.iter().any(|seen| seen == lower.as_ref()) {
+                        seen_tags.push(lower.into_owned());
+                    }
+                }
+                for tag in &seen_tags {
+                    increment_lower_tag_count(&mut tag_counts, tag);
+                }
+            }
+        }
+    }
+
+    let mut parents_with_children: HashSet<&str> = HashSet::with_capacity(catalog.folders.len());
+    for folder in &catalog.folders {
+        for pos in memchr::memchr_iter(b'/', folder.as_bytes()) {
+            parents_with_children.insert(&folder[..pos]);
+        }
+    }
 
     // Three groups, in this order: the places a snippet can be (scopes), the
     // lenses you can lay over them (filters), then the folder and tag trees.
-    let mut rows = vec![
+    let mut rows = Vec::with_capacity(
+        6 + usize::from(!catalog.folders.is_empty()) + catalog.folders.len() + catalog.tags.len(),
+    );
+    rows.extend([
         SidebarRow {
             item: SidebarItem::All,
             label: "All snippets".to_owned(),
@@ -65,7 +103,7 @@ pub fn rebuild(state: &mut SidebarState, catalog: &CatalogSnapshot, trash_count:
             has_children: false,
             expanded: false,
         },
-    ];
+    ]);
 
     if !catalog.folders.is_empty() {
         rows.push(SidebarRow {
@@ -81,20 +119,12 @@ pub fn rebuild(state: &mut SidebarState, catalog: &CatalogSnapshot, trash_count:
             if !ancestors_visible(folder, &state.expanded) {
                 continue;
             }
-            let prefix = format!("{folder}/");
-            let has_children = catalog
-                .folders
-                .iter()
-                .any(|candidate| candidate.starts_with(&prefix));
-            let count = catalog
-                .snippets
-                .iter()
-                .filter(|snippet| snippet.folder == *folder || snippet.folder.starts_with(&prefix))
-                .count();
+            let has_children = parents_with_children.contains(folder.as_str());
+            let count = *folder_counts.get(folder.as_str()).unwrap_or(&0);
             rows.push(SidebarRow {
                 item: SidebarItem::Folder(folder.clone()),
                 label: folder.rsplit('/').next().unwrap_or(folder).to_owned(),
-                depth: folder.matches('/').count(),
+                depth: memchr::memchr_iter(b'/', folder.as_bytes()).count(),
                 count,
                 has_children,
                 expanded: state.expanded.contains(folder),
@@ -110,37 +140,21 @@ pub fn rebuild(state: &mut SidebarState, catalog: &CatalogSnapshot, trash_count:
         has_children: false,
         expanded: false,
     });
-    let tag_counts = catalog
-        .tags
-        .iter()
-        .map(|tag| {
-            let count = catalog
-                .snippets
-                .iter()
-                .filter(|snippet| {
-                    snippet
-                        .tags
-                        .iter()
-                        .any(|candidate| candidate.eq_ignore_ascii_case(tag))
-                })
-                .count();
-            (tag.to_lowercase(), count)
-        })
-        .collect::<HashMap<_, _>>();
     for tag in &catalog.tags {
+        let lower = to_lowercase_cow(tag);
         rows.push(SidebarRow {
             item: SidebarItem::Tag(tag.clone()),
             label: tag.clone(),
             depth: 0,
-            count: *tag_counts.get(&tag.to_lowercase()).unwrap_or(&0),
+            count: *tag_counts.get(lower.as_ref()).unwrap_or(&0),
             has_children: false,
             expanded: false,
         });
     }
 
     state.rows = rows;
-    let selection = selected_key
-        .and_then(|key| state.rows.iter().position(|row| row_key(row) == key))
+    let selection = selected_item
+        .and_then(|item| state.rows.iter().position(|row| row.item == item))
         .or_else(|| {
             state
                 .list_state
@@ -153,6 +167,23 @@ pub fn rebuild(state: &mut SidebarState, catalog: &CatalogSnapshot, trash_count:
     }
 }
 
+fn to_lowercase_cow(tag: &str) -> Cow<'_, str> {
+    if tag.is_ascii() && !tag.bytes().any(|b| b.is_ascii_uppercase()) {
+        Cow::Borrowed(tag)
+    } else {
+        Cow::Owned(tag.to_lowercase())
+    }
+}
+
+fn increment_lower_tag_count(tag_counts: &mut HashMap<String, usize>, lower: &str) {
+    if let Some(count) = tag_counts.get_mut(lower) {
+        *count += 1;
+    } else {
+        tag_counts.insert(lower.to_owned(), 1);
+    }
+}
+
+#[cfg(test)]
 fn row_key(row: &SidebarRow) -> String {
     match &row.item {
         SidebarItem::All => "all".to_owned(),
@@ -166,8 +197,7 @@ fn row_key(row: &SidebarRow) -> String {
 }
 
 fn ancestors_visible(folder: &str, expanded: &std::collections::BTreeSet<String>) -> bool {
-    let components = folder.split('/').collect::<Vec<_>>();
-    (1..components.len()).all(|end| expanded.contains(&components[..end].join("/")))
+    memchr::memchr_iter(b'/', folder.as_bytes()).all(|pos| expanded.contains(&folder[..pos]))
 }
 
 #[cfg(test)]
@@ -383,5 +413,75 @@ mod tests {
 
         assert!(!app.filter.published);
         assert!(app.filter.is_empty());
+    }
+
+    #[test]
+    fn folder_prefix_dash_vs_slash_and_duplicate_tags_count_accurately() {
+        let mut s_dash = make_snippet("Code-Old", false);
+        s_dash.manifest.tags = vec!["Rust".to_owned(), "rust".to_owned()];
+        let mut s_child = make_snippet("Code/Rust", true);
+        s_child.manifest.tags = vec!["rust".to_owned(), "cli".to_owned()];
+        let mut s_deep = make_snippet("Code/Rust/Async", false);
+        s_deep.manifest.tags = vec!["cli".to_owned()];
+        let s_uncat = make_snippet("", false);
+
+        let snap = CatalogSnapshot::new(
+            LibraryManifest {
+                format: "snip-library".to_owned(),
+                schema_version: 1,
+                id: Uuid::new_v4(),
+                name: "test".to_owned(),
+                created_at: "2026-01-01T00:00:00Z".to_owned(),
+                extra: toml::Table::new(),
+            },
+            PathBuf::new(),
+            vec![s_dash, s_child, s_deep, s_uncat],
+            vec![
+                "Code".to_owned(),
+                "Code-Old".to_owned(),
+                "Code/Rust".to_owned(),
+                "Code/Rust/Async".to_owned(),
+            ],
+            vec!["cli".to_owned(), "Rust".to_owned()],
+        );
+
+        let mut state = SidebarState::default();
+        rebuild(&mut state, &snap, 3);
+
+        let find_row = |item: SidebarItem| {
+            state
+                .rows
+                .iter()
+                .find(|row| row.item == item)
+                .expect("expected sidebar row")
+        };
+
+        assert_eq!(find_row(SidebarItem::All).count, 4);
+        assert_eq!(find_row(SidebarItem::Uncategorized).count, 1);
+        assert_eq!(find_row(SidebarItem::Trash).count, 3);
+        assert_eq!(find_row(SidebarItem::Published).count, 1);
+
+        let code = find_row(SidebarItem::Folder("Code".to_owned()));
+        assert_eq!(code.count, 2);
+        assert!(code.has_children);
+        assert_eq!(code.depth, 0);
+
+        let code_old = find_row(SidebarItem::Folder("Code-Old".to_owned()));
+        assert_eq!(code_old.count, 1);
+        assert!(!code_old.has_children);
+        assert_eq!(code_old.depth, 0);
+
+        let code_rust = find_row(SidebarItem::Folder("Code/Rust".to_owned()));
+        assert_eq!(code_rust.count, 2);
+        assert!(code_rust.has_children);
+        assert_eq!(code_rust.depth, 1);
+
+        let code_rust_async = find_row(SidebarItem::Folder("Code/Rust/Async".to_owned()));
+        assert_eq!(code_rust_async.count, 1);
+        assert!(!code_rust_async.has_children);
+        assert_eq!(code_rust_async.depth, 2);
+
+        assert_eq!(find_row(SidebarItem::Tag("Rust".to_owned())).count, 2);
+        assert_eq!(find_row(SidebarItem::Tag("cli".to_owned())).count, 2);
     }
 }

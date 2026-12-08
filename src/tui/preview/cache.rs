@@ -1,4 +1,5 @@
 use ratatui::text::Text;
+use uuid::Uuid;
 
 use crate::domain::Snippet;
 use crate::error::Result;
@@ -21,16 +22,29 @@ pub enum PreviewDocument {
     Empty,
 }
 
+const MAX_ENTRIES: usize = 32;
+
+struct CacheKey {
+    snippet_id: Uuid,
+    fingerprint: String,
+    target: PreviewTarget,
+    content_width: u16,
+    show_line_numbers: bool,
+}
+
+struct CacheEntry {
+    key: CacheKey,
+    preview: WrappedPreview,
+}
+
 #[derive(Default)]
 pub struct PreviewCache {
-    key: Option<(String, PreviewTarget, u16, bool)>,
-    preview: Option<WrappedPreview>,
+    entries: Vec<CacheEntry>,
 }
 
 impl PreviewCache {
     pub fn invalidate(&mut self) {
-        self.key = None;
-        self.preview = None;
+        self.entries.clear();
     }
 
     /// Theme changes rely on callers explicitly invalidating this cache.
@@ -43,30 +57,42 @@ impl PreviewCache {
         highlighter: &Highlighter,
         theme: TuiTheme,
     ) -> Result<(&WrappedPreview, bool)> {
-        let hit = self.key.as_ref().is_some_and(|key| {
-            key.0 == snippet.fingerprint.0
-                && key.1 == target
-                && key.2 == content_width
-                && key.3 == show_line_numbers
-        });
-        if hit {
-            return Ok((
-                self.preview.as_ref().expect("cache key without preview"),
-                false,
-            ));
+        if let Some(pos) = self.entries.iter().rposition(|entry| {
+            entry.key.target == target
+                && entry.key.content_width == content_width
+                && entry.key.show_line_numbers == show_line_numbers
+                && entry.key.snippet_id == snippet.id
+                && entry.key.fingerprint == snippet.fingerprint.0
+        }) {
+            let last = self.entries.len() - 1;
+            if pos != last {
+                let entry = self.entries.remove(pos);
+                self.entries.push(entry);
+            }
+            return Ok((&self.entries[last].preview, false));
         }
         let document = build(snippet, target, highlighter, theme)?;
         let lines = compose_preview(document, show_line_numbers, theme, content_width);
         let preview = wrap_preview(lines, content_width, show_line_numbers);
-        self.key = Some((
-            snippet.fingerprint.0.clone(),
-            target,
-            content_width,
-            show_line_numbers,
-        ));
-        self.preview = Some(preview);
+        if self.entries.len() >= MAX_ENTRIES {
+            self.entries.remove(0);
+        }
+        self.entries.push(CacheEntry {
+            key: CacheKey {
+                snippet_id: snippet.id,
+                fingerprint: snippet.fingerprint.0.clone(),
+                target,
+                content_width,
+                show_line_numbers,
+            },
+            preview,
+        });
         Ok((
-            self.preview.as_ref().expect("preview was just cached"),
+            &self
+                .entries
+                .last()
+                .expect("preview was just cached")
+                .preview,
             true,
         ))
     }
@@ -262,19 +288,162 @@ mod tests {
     }
 
     #[test]
-    fn cache_misses_across_targets() {
+    fn cache_retains_distinct_targets_and_evicts_lru_beyond_capacity() {
         let (highlighter, theme) = highlighter();
         let snippet = snippet(Some("snippet level prose\n"));
         let mut cache = PreviewCache::default();
-        let rebuild = |cache: &mut PreviewCache, target| {
-            cache
-                .get(&snippet, target, 40, false, &highlighter, theme)
+
+        let (frag_preview, rebuilt) = cache
+            .get(
+                &snippet,
+                PreviewTarget::Fragment(0),
+                40,
+                false,
+                &highlighter,
+                theme,
+            )
+            .unwrap();
+        assert!(rebuilt);
+        assert!(plain(&frag_preview.text).contains("fragment body"));
+
+        let (readme_preview, rebuilt) = cache
+            .get(
+                &snippet,
+                PreviewTarget::Readme,
+                40,
+                false,
+                &highlighter,
+                theme,
+            )
+            .unwrap();
+        assert!(rebuilt);
+        assert!(plain(&readme_preview.text).contains("snippet level prose"));
+
+        // Switching back to Fragment(0) is now an LRU hit and still returns the fragment, not Readme.
+        let (frag_again, rebuilt) = cache
+            .get(
+                &snippet,
+                PreviewTarget::Fragment(0),
+                40,
+                false,
+                &highlighter,
+                theme,
+            )
+            .unwrap();
+        assert!(!rebuilt);
+        assert!(plain(&frag_again.text).contains("fragment body"));
+
+        // Touch Fragment(0) so Readme becomes LRU, then fill 31 additional distinct widths
+        // (total 33 distinct keys) so Readme is evicted while Fragment(0) survives.
+        for width in 41..(41 + MAX_ENTRIES as u16 - 1) {
+            let (_, rebuilt) = cache
+                .get(
+                    &snippet,
+                    PreviewTarget::Fragment(0),
+                    width,
+                    false,
+                    &highlighter,
+                    theme,
+                )
+                .unwrap();
+            assert!(rebuilt, "width {width} should populate cache");
+        }
+        assert_eq!(cache.entries.len(), MAX_ENTRIES);
+
+        // Fragment(0) at width 40 was promoted to MRU before the 31 insertions, wait:
+        // After Fragment(0) width 40, Readme width 40, Fragment(0) width 40 -> LRU is Readme!
+        // Inserting 30 more widths leaves Fragment(0) width 40 at index 1 and Readme evicted!
+        // With 31 insertions (41..72), total 33 misses -> both Readme and Fragment(0) w=40 evicted;
+        // let's check both eviction at MAX_ENTRIES and MRU survival explicitly!
+        let mut lru = PreviewCache::default();
+        assert!(
+            lru.get(
+                &snippet,
+                PreviewTarget::Readme,
+                40,
+                false,
+                &highlighter,
+                theme
+            )
+            .unwrap()
+            .1
+        );
+        assert!(
+            lru.get(
+                &snippet,
+                PreviewTarget::Fragment(0),
+                40,
+                false,
+                &highlighter,
+                theme
+            )
+            .unwrap()
+            .1
+        );
+        // Promote Readme to MRU.
+        assert!(
+            !lru.get(
+                &snippet,
+                PreviewTarget::Readme,
+                40,
+                false,
+                &highlighter,
+                theme
+            )
+            .unwrap()
+            .1
+        );
+        // Add 30 more distinct entries -> total 32, Fragment(0) is at front (LRU).
+        for width in 41..(41 + MAX_ENTRIES as u16 - 2) {
+            assert!(
+                lru.get(
+                    &snippet,
+                    PreviewTarget::Fragment(0),
+                    width,
+                    false,
+                    &highlighter,
+                    theme
+                )
                 .unwrap()
                 .1
-        };
-
-        assert!(rebuild(&mut cache, PreviewTarget::Fragment(0)));
-        assert!(rebuild(&mut cache, PreviewTarget::Readme));
-        assert!(rebuild(&mut cache, PreviewTarget::Fragment(0)));
+            );
+        }
+        // Adding one more entry evicts Fragment(0) width 40 while keeping Readme width 40!
+        assert!(
+            lru.get(
+                &snippet,
+                PreviewTarget::Fragment(0),
+                200,
+                false,
+                &highlighter,
+                theme
+            )
+            .unwrap()
+            .1
+        );
+        assert!(
+            !lru.get(
+                &snippet,
+                PreviewTarget::Readme,
+                40,
+                false,
+                &highlighter,
+                theme
+            )
+            .unwrap()
+            .1
+        );
+        assert!(
+            lru.get(
+                &snippet,
+                PreviewTarget::Fragment(0),
+                40,
+                false,
+                &highlighter,
+                theme
+            )
+            .unwrap()
+            .1
+        );
     }
 }

@@ -73,7 +73,7 @@ pub fn preview_block_tinted(
     };
 
     let language = icons::language_name(&fragment.language);
-    let line_count = fragment.content.lines().count();
+    let line_count = count_lines(&fragment.content);
     let count = format!(
         "{line_count} line{}",
         if line_count == 1 { "" } else { "s" }
@@ -107,6 +107,19 @@ pub fn preview_block_tinted(
         );
     }
     block
+}
+
+pub(crate) fn count_lines(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    if bytes.is_empty() {
+        return 0;
+    }
+    let newlines = memchr::memchr_iter(b'\n', bytes).count();
+    if bytes.last() == Some(&b'\n') {
+        newlines
+    } else {
+        newlines + 1
+    }
 }
 
 pub fn centered_rect(width: u16, height: u16, area: Rect) -> Rect {
@@ -399,5 +412,25 @@ mod tests {
         }
 
         assert_eq!(truncate_end(value, 4), "👨\u{200d}💻 …");
+    }
+
+    #[test]
+    fn count_lines_matches_str_lines_count_across_edge_cases() {
+        for sample in [
+            "",
+            "\n",
+            "\n\n",
+            "single",
+            "single\n",
+            "a\nb",
+            "a\nb\n",
+            "a\r\nb\r\n",
+            "a\r\nb",
+            "bare\rcr",
+            "中文\n日本語\n",
+            "line 1\n\nline 3",
+        ] {
+            assert_eq!(count_lines(sample), sample.lines().count(), "{sample:?}");
+        }
     }
 }

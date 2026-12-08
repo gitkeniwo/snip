@@ -20,6 +20,9 @@ use super::super::persist::SessionState;
 use super::super::preview::{PreviewCache, PreviewTarget, has_readme};
 use super::super::selection::PreviewSelection;
 use super::super::sidebar;
+use super::super::snippet_list::{
+    CachedSearchMatcher, VisibleListSummary, snippet_date_yymmdd_bytes,
+};
 use super::super::state::{
     Filter, Pane, SearchState, SidebarState, StatusLevel, StatusMessage, VisibleRow,
 };
@@ -137,7 +140,9 @@ impl App {
             sidebar: SidebarState::default(),
             filter: Filter::default(),
             search: SearchState::default(),
+            search_matcher: CachedSearchMatcher::default(),
             visible: Vec::new(),
+            visible_summary: VisibleListSummary::default(),
             list_state: ListState::default(),
             selected_id: None,
             preview_target: PreviewTarget::default(),
@@ -992,6 +997,10 @@ impl App {
     }
 
     pub fn refresh_visible(&mut self) {
+        self.search_matcher.sync(&self.search.query);
+        let has_any_badges = !self.gist_badges.is_empty();
+        let mut summary = VisibleListSummary::default();
+
         let mut visible: Vec<VisibleRow> = if self.search.query.is_empty() {
             let mut snippets = self
                 .catalog
@@ -1003,10 +1012,18 @@ impl App {
             snippets.sort_by(|left, right| sort.compare(left, right));
             snippets
                 .into_iter()
-                .map(|snippet| VisibleRow {
-                    snippet_id: snippet.id,
-                    excerpt: None,
-                    score: 0,
+                .map(|snippet| {
+                    summary.record(
+                        has_any_badges && self.gist_badges.contains_key(&snippet.id),
+                        snippet_date_yymmdd_bytes(snippet).is_some(),
+                        snippet.locked,
+                        snippet.pinned,
+                    );
+                    VisibleRow {
+                        snippet_id: snippet.id,
+                        excerpt: None,
+                        score: 0,
+                    }
                 })
                 .collect()
         } else {
@@ -1016,13 +1033,24 @@ impl App {
             let query = SearchQuery::new(&self.search.query, false)
                 .expect("substring queries never fail to build")
                 .tag(self.filter.tag.as_deref());
-            self.index
-                .search_best_per_snippet(&query, |snippet| self.matches_filter(snippet))
-                .into_iter()
-                .map(|(snippet_id, excerpt, score)| VisibleRow {
-                    snippet_id,
-                    excerpt: Some(excerpt),
-                    score,
+            let hits = self
+                .index
+                .search_best_per_snippet(&query, |snippet| self.matches_filter(snippet));
+            hits.into_iter()
+                .map(|(snippet_id, excerpt, score)| {
+                    if let Some(snippet) = self.catalog.get(snippet_id) {
+                        summary.record(
+                            has_any_badges && self.gist_badges.contains_key(&snippet_id),
+                            snippet_date_yymmdd_bytes(snippet).is_some(),
+                            snippet.locked,
+                            snippet.pinned,
+                        );
+                    }
+                    VisibleRow {
+                        snippet_id,
+                        excerpt: Some(excerpt),
+                        score,
+                    }
                 })
                 .collect()
         };
@@ -1041,8 +1069,8 @@ impl App {
         self.selected_id = selection.map(|index| visible[index].snippet_id);
         self.visible.clear();
         self.visible.append(&mut visible);
+        self.visible_summary = summary;
         self.clamp_fragment();
-        self.preview.invalidate();
         self.preview_scroll = 0;
     }
 
