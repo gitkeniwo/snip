@@ -28,6 +28,7 @@ use super::super::modal::Modal;
 use super::super::palette::PaletteState;
 use super::super::preview::{PreviewCache, PreviewTarget};
 use super::super::selection::PreviewSelection;
+use super::super::snippet_list::{CachedSearchMatcher, VisibleListSummary};
 use super::super::state::{
     Filter, Pane, SearchState, SidebarState, SortMode, StatusMessage, VisibleRow,
 };
@@ -206,7 +207,9 @@ pub struct App {
     pub sidebar: SidebarState,
     pub filter: Filter,
     pub search: SearchState,
+    pub(crate) search_matcher: CachedSearchMatcher,
     pub visible: Vec<VisibleRow>,
+    pub(crate) visible_summary: VisibleListSummary,
     pub list_state: ListState,
     pub selected_id: Option<Uuid>,
     pub preview_target: PreviewTarget,

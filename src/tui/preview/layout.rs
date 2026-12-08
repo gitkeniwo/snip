@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span, Text};
 use unicode_segmentation::UnicodeSegmentation;
@@ -41,7 +43,8 @@ pub(super) fn compose_preview(
         }
         PreviewDocument::Empty => return Vec::new(),
     };
-    let mut lines = Vec::new();
+    let note_cap = note.as_ref().map_or(0, |note| note.lines.len() + 2);
+    let mut lines = Vec::with_capacity(note_cap + fragment.lines.len());
     if let Some(note) = note {
         lines.push(PreviewLine {
             line: inset_preview_line(note_header(theme), prose_inset),
@@ -60,7 +63,7 @@ pub(super) fn compose_preview(
         });
     }
 
-    let number_width = fragment.lines.len().max(1).to_string().len();
+    let number_width = (fragment.lines.len().max(1).ilog10() as usize) + 1;
     for (index, line) in fragment.lines.into_iter().enumerate() {
         if show_line_numbers {
             let mut spans = vec![
@@ -111,7 +114,71 @@ fn note_footer(theme: TuiTheme, width: u16) -> Line<'static> {
 
 pub struct WrappedPreview {
     pub(super) text: Text<'static>,
-    pub(super) rows: Vec<SelectionRow>,
+    pub(super) rows: Arc<[SelectionRow]>,
+}
+
+#[inline]
+fn is_printable_ascii(value: &str) -> bool {
+    value.bytes().all(|b| (0x20..=0x7E).contains(&b))
+}
+
+/// Fast path for lines that fit within `width` and consist purely of printable
+/// ASCII (or a `{number}│ ` line-number gutter followed by printable ASCII).
+/// Avoids grapheme segmentation, continuation allocation, and per-cluster span
+/// rebuilding while matching the slow path cell-for-cell.
+fn try_fast_ascii_row(
+    line: &Line<'static>,
+    width: u16,
+    show_line_numbers: bool,
+) -> Option<(String, u16, u16, bool)> {
+    let mut total_bytes = 0usize;
+    let mut all_ascii = true;
+    for span in &line.spans {
+        total_bytes += span.content.len();
+        if !is_printable_ascii(&span.content) {
+            all_ascii = false;
+        }
+    }
+    if total_bytes == 0 {
+        return None;
+    }
+    if all_ascii {
+        if total_bytes > usize::from(width) {
+            return None;
+        }
+        let mut plain = String::with_capacity(total_bytes);
+        for span in &line.spans {
+            plain.push_str(span.content.as_ref());
+        }
+        let total_w = total_bytes as u16;
+        let decorative = is_preview_decoration(&plain);
+        let prose_gutter = u16::from(!decorative && show_line_numbers && plain.starts_with(' '));
+        let gutter = if decorative { total_w } else { prose_gutter };
+        return Some((plain, total_w, gutter.min(total_w), !decorative));
+    }
+    if show_line_numbers
+        && line.spans.len() >= 2
+        && line.spans[1].content == "│ "
+        && is_printable_ascii(&line.spans[0].content)
+        && line.spans[0].content.trim().parse::<usize>().is_ok()
+        && line.spans[2..]
+            .iter()
+            .all(|span| is_printable_ascii(&span.content))
+    {
+        // "│ " is 4 UTF-8 bytes with display width 2; all other spans are 1 cell/byte.
+        let display_width = total_bytes - 2;
+        if display_width > usize::from(width) {
+            return None;
+        }
+        let mut plain = String::with_capacity(total_bytes);
+        for span in &line.spans {
+            plain.push_str(span.content.as_ref());
+        }
+        let total_w = display_width as u16;
+        let number_gutter = (line.spans[0].content.len() + 2).min(u16::MAX as usize) as u16;
+        return Some((plain, total_w, number_gutter.min(total_w), true));
+    }
+    None
 }
 
 pub(super) fn wrap_preview(
@@ -119,9 +186,29 @@ pub(super) fn wrap_preview(
     width: u16,
     show_line_numbers: bool,
 ) -> WrappedPreview {
-    let mut lines = Vec::new();
-    let mut rows = Vec::new();
+    let mut lines = Vec::with_capacity(preview_lines.len());
+    let mut rows = Vec::with_capacity(preview_lines.len());
     for PreviewLine { line, wrap } in preview_lines {
+        if line.spans.is_empty() {
+            lines.push(Line::default());
+            rows.push(SelectionRow {
+                ends_line: true,
+                ..SelectionRow::default()
+            });
+            continue;
+        }
+        if let Some((plain, display_width, gutter_width, ends_line)) =
+            try_fast_ascii_row(&line, width, show_line_numbers)
+        {
+            lines.push(Line::from(line.spans));
+            rows.push(SelectionRow {
+                text: plain,
+                display_width,
+                gutter_width,
+                ends_line,
+            });
+            continue;
+        }
         let plain = line
             .spans
             .iter()
@@ -169,14 +256,6 @@ pub(super) fn wrap_preview(
                     (vec![Span::styled(" ", style)], " ".to_owned())
                 })
             });
-        if line.spans.is_empty() {
-            lines.push(Line::default());
-            rows.push(SelectionRow {
-                ends_line: true,
-                ..SelectionRow::default()
-            });
-            continue;
-        }
 
         let mut spans = Vec::new();
         let mut row_text = String::new();
@@ -257,7 +336,7 @@ pub(super) fn wrap_preview(
     }
     WrappedPreview {
         text: Text::from(lines),
-        rows,
+        rows: Arc::from(rows),
     }
 }
 
@@ -372,9 +451,12 @@ pub fn jump_paragraph(app: &mut App, forward: bool) {
             target: app.preview_target,
             fingerprint: snippet.fingerprint.0.clone(),
         };
-        if rebuilt || !app.preview_selection.is_prepared_for(&selection_key) {
+        if rebuilt
+            || !app.preview_selection.is_prepared_for(&selection_key)
+            || !app.preview_selection.shares_rows(&rendered.rows)
+        {
             app.preview_selection
-                .prepare(selection_key, rendered.rows.clone());
+                .prepare(selection_key, Arc::clone(&rendered.rows));
         } else {
             app.preview_selection.reclamp();
         }
@@ -814,6 +896,50 @@ mod tests {
         assert_rows(
             &preview,
             &[row("e\u{301}", 1, 0, false), row("x", 1, 0, true)],
+        );
+    }
+
+    #[test]
+    fn fast_ascii_path_handles_line_numbers_notes_and_word_wrap_lines() {
+        let preview = wrap_preview(
+            vec![
+                PreviewLine {
+                    line: Line::raw("Note"),
+                    wrap: WrapMode::Character,
+                },
+                PreviewLine {
+                    line: Line::from(vec![
+                        Span::styled(" 1", Style::default().fg(ratatui::style::Color::DarkGray)),
+                        Span::styled("│ ", Style::default().fg(ratatui::style::Color::Gray)),
+                        Span::raw("let answer = 42;"),
+                    ]),
+                    wrap: WrapMode::Character,
+                },
+                PreviewLine {
+                    line: Line::raw(" prose line"),
+                    wrap: WrapMode::Word,
+                },
+                PreviewLine {
+                    line: Line::raw(""),
+                    wrap: WrapMode::Character,
+                },
+            ],
+            40,
+            true,
+        );
+
+        assert_eq!(
+            rendered_lines(&preview),
+            ["Note", " 1│ let answer = 42;", " prose line", ""]
+        );
+        assert_rows(
+            &preview,
+            &[
+                row("Note", 4, 4, false),
+                row(" 1│ let answer = 42;", 20, 4, true),
+                row(" prose line", 11, 1, true),
+                row("", 0, 0, true),
+            ],
         );
     }
 }

@@ -85,6 +85,27 @@ const TRASH: &[Mode] = &[Mode::Trash];
 const GIT: &[Mode] = &[Mode::Git];
 const GIST: &[Mode] = &[Mode::Gist];
 
+const NAV_FULL_SPECS: &[ShortcutSpec] = &[
+    shortcut_key!("j/k"; "nav"; GLOBAL => PaneBack, PaneForward),
+    shortcut!("search"; GLOBAL => LibrarySearch),
+    shortcut_first!("cmd"; GLOBAL => PaletteOpen),
+    shortcut!("git"; GLOBAL => GitToggleConsole),
+    shortcut!("help"; GLOBAL => ViewToggleHelp),
+    shortcut!("quit"; GLOBAL => AppQuit),
+];
+const NAV_MEDIUM_SPECS: &[ShortcutSpec] = &[
+    shortcut_key!("j/k"; "nav"; GLOBAL => PaneBack, PaneForward),
+    shortcut!("search"; GLOBAL => LibrarySearch),
+    shortcut_first!("cmd"; GLOBAL => PaletteOpen),
+    shortcut!("help"; GLOBAL => ViewToggleHelp),
+];
+const NAV_COMPACT_SPECS: &[ShortcutSpec] = &[
+    shortcut_key!("j/k"; ""; GLOBAL => PaneBack, PaneForward),
+    shortcut!(""; GLOBAL => LibrarySearch),
+    shortcut_first!(""; GLOBAL => PaletteOpen),
+    shortcut!(""; GLOBAL => ViewToggleHelp),
+];
+
 pub fn draw_bottom_bar(frame: &mut Frame<'_>, app: &App, area: Rect) {
     frame.render_widget(
         Block::default().style(Style::default().fg(app.theme.bar_fg).bg(app.theme.bar_bg)),
@@ -186,39 +207,6 @@ pub fn draw_bottom_bar(frame: &mut Frame<'_>, app: &App, area: Rect) {
         return;
     }
     let mode_stack = Mode::stack(app);
-    let navigation_full = resolve_shortcuts(
-        &app.keymap,
-        &mode_stack,
-        &[
-            shortcut_key!("j/k"; "nav"; GLOBAL => PaneBack, PaneForward),
-            shortcut!("search"; GLOBAL => LibrarySearch),
-            shortcut_first!("cmd"; GLOBAL => PaletteOpen),
-            shortcut!("git"; GLOBAL => GitToggleConsole),
-            shortcut!("help"; GLOBAL => ViewToggleHelp),
-            shortcut!("quit"; GLOBAL => AppQuit),
-        ],
-    );
-    let navigation_medium = resolve_shortcuts(
-        &app.keymap,
-        &mode_stack,
-        &[
-            shortcut_key!("j/k"; "nav"; GLOBAL => PaneBack, PaneForward),
-            shortcut!("search"; GLOBAL => LibrarySearch),
-            shortcut_first!("cmd"; GLOBAL => PaletteOpen),
-            shortcut!("help"; GLOBAL => ViewToggleHelp),
-        ],
-    );
-    let navigation_compact = resolve_shortcuts(
-        &app.keymap,
-        &mode_stack,
-        &[
-            shortcut_key!("j/k"; ""; GLOBAL => PaneBack, PaneForward),
-            shortcut!(""; GLOBAL => LibrarySearch),
-            shortcut_first!(""; GLOBAL => PaletteOpen),
-            shortcut!(""; GLOBAL => ViewToggleHelp),
-        ],
-    );
-
     let (full_specs, medium_specs, compact_specs): (
         &[ShortcutSpec],
         &[ShortcutSpec],
@@ -372,30 +360,51 @@ pub fn draw_bottom_bar(frame: &mut Frame<'_>, app: &App, area: Rect) {
             }
         }
     };
-    let actions_full = resolve_shortcuts(&app.keymap, &mode_stack, full_specs);
-    let actions_medium = resolve_shortcuts(&app.keymap, &mode_stack, medium_specs);
-    let actions_compact = resolve_shortcuts(&app.keymap, &mode_stack, compact_specs);
+    let mut nav_full = None;
+    let mut nav_medium = None;
+    let mut nav_compact = None;
+    let mut act_full = None;
+    let mut act_medium = None;
+    let mut act_compact = None;
 
-    let tiers = [
-        (navigation_full.as_slice(), actions_full.as_slice()),
-        (navigation_medium.as_slice(), actions_medium.as_slice()),
-        (navigation_compact.as_slice(), actions_medium.as_slice()),
-        (navigation_compact.as_slice(), actions_compact.as_slice()),
-        (
-            navigation_compact.as_slice(),
-            &actions_compact[..actions_compact.len().min(1)],
-        ),
-    ];
-    let (navigation, actions) = tiers
-        .into_iter()
-        .find(|(navigation, actions)| {
-            shortcut_pills_width(navigation) + shortcut_pills_width(actions) + 2
-                <= area.width as usize
-        })
-        .unwrap_or((
-            navigation_compact.as_slice(),
-            &actions_compact[..actions_compact.len().min(1)],
-        ));
+    let max_width = area.width as usize;
+    let fits = |navigation: &[Shortcut<'_>], actions: &[Shortcut<'_>]| {
+        shortcut_pills_width(navigation) + shortcut_pills_width(actions) + 2 <= max_width
+    };
+
+    // Resolve shortcut tiers lazily: wide terminals fit tier 0 immediately and
+    // skip the medium/compact keymap lookups and string allocations.
+    let (navigation, actions): (&[Shortcut<'static>], &[Shortcut<'static>]) = {
+        let nf = resolve_cached(&mut nav_full, &app.keymap, &mode_stack, NAV_FULL_SPECS);
+        let af = resolve_cached(&mut act_full, &app.keymap, &mode_stack, full_specs);
+        if fits(nf, af) {
+            (nf, af)
+        } else {
+            let nm = resolve_cached(&mut nav_medium, &app.keymap, &mode_stack, NAV_MEDIUM_SPECS);
+            let am = resolve_cached(&mut act_medium, &app.keymap, &mode_stack, medium_specs);
+            if fits(nm, am) {
+                (nm, am)
+            } else {
+                let nc = resolve_cached(
+                    &mut nav_compact,
+                    &app.keymap,
+                    &mode_stack,
+                    NAV_COMPACT_SPECS,
+                );
+                if fits(nc, am) {
+                    (nc, am)
+                } else {
+                    let ac =
+                        resolve_cached(&mut act_compact, &app.keymap, &mode_stack, compact_specs);
+                    if fits(nc, ac) {
+                        (nc, ac)
+                    } else {
+                        (nc, &ac[..ac.len().min(1)])
+                    }
+                }
+            }
+        }
+    };
 
     let caps = widgets::PillCaps::new(app.simplified_ui);
     let left = widgets::square_start(shortcut_pills(navigation, app.theme, caps));
@@ -424,6 +433,15 @@ pub fn draw_bottom_bar(frame: &mut Frame<'_>, app: &App, area: Rect) {
     );
 }
 
+fn resolve_cached<'a>(
+    slot: &'a mut Option<Vec<Shortcut<'static>>>,
+    keymap: &Keymap,
+    stack: &[Mode],
+    specs: &[ShortcutSpec],
+) -> &'a [Shortcut<'static>] {
+    slot.get_or_insert_with(|| resolve_shortcuts(keymap, stack, specs))
+}
+
 fn resolve_shortcuts(
     keymap: &Keymap,
     stack: &[Mode],
@@ -434,12 +452,16 @@ fn resolve_shortcuts(
         .filter_map(|spec| {
             let mut chords = Vec::new();
             for command in spec.commands {
-                let bindings = spec
-                    .modes
-                    .iter()
-                    .map(|mode| (*mode, *command))
-                    .collect::<Vec<_>>();
-                let command_chords = key_labels::effective_chords(keymap, stack, &bindings);
+                let command_chords = if spec.modes.len() == 1 {
+                    key_labels::effective_chords(keymap, stack, &[(spec.modes[0], *command)])
+                } else {
+                    let bindings = spec
+                        .modes
+                        .iter()
+                        .map(|mode| (*mode, *command))
+                        .collect::<Vec<_>>();
+                    key_labels::effective_chords(keymap, stack, &bindings)
+                };
                 match spec.choice {
                     ChordChoice::All => chords.extend(command_chords),
                     ChordChoice::First => chords.extend(command_chords.into_iter().next()),
@@ -646,5 +668,44 @@ mod tests {
                 ("Esc".to_owned(), "close"),
             ]
         );
+    }
+
+    #[test]
+    fn lazy_bottom_bar_tiers_adapt_across_widths() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let temporary = tempfile::tempdir().unwrap();
+        let library = crate::filesystem::Library::init(
+            &temporary.path().join("BottomBarTiers.sniplib"),
+            None,
+        )
+        .unwrap();
+        let mut app = App::new(library, &crate::config::AppConfig::default()).unwrap();
+        app.focus = Pane::List;
+
+        let render_row = |app: &App, width: u16| -> String {
+            let mut terminal = Terminal::new(TestBackend::new(width, 1)).unwrap();
+            terminal
+                .draw(|frame| draw_bottom_bar(frame, app, frame.area()))
+                .unwrap();
+            let buf = terminal.backend().buffer();
+            (0..width).map(|x| buf[(x, 0)].symbol()).collect::<String>()
+        };
+
+        let wide = render_row(&app, 140);
+        assert!(wide.contains("quit") && wide.contains("path"));
+
+        let medium = render_row(&app, 90);
+        assert!(!medium.contains("quit"));
+        assert!(medium.contains("help") && medium.contains("tags"));
+
+        let compact = render_row(&app, 45);
+        assert!(!compact.contains("help"));
+        assert!(!compact.contains("tags"));
+        assert!(compact.contains("j/k"));
+
+        let ultra_narrow = render_row(&app, 20);
+        assert!(ultra_narrow.contains("j/k"));
     }
 }

@@ -140,9 +140,12 @@ pub fn draw_preview_of(
                 target: app.preview_target,
                 fingerprint: snippet.fingerprint.0.clone(),
             };
-            if rebuilt || !app.preview_selection.is_prepared_for(&selection_key) {
+            if rebuilt
+                || !app.preview_selection.is_prepared_for(&selection_key)
+                || !app.preview_selection.shares_rows(&rendered.rows)
+            {
                 app.preview_selection
-                    .prepare(selection_key, rendered.rows.clone());
+                    .prepare(selection_key, Arc::clone(&rendered.rows));
             } else {
                 app.preview_selection.reclamp();
             }
@@ -435,7 +438,7 @@ fn make_fragment_line(
         if options.lines {
             left.push(Span::raw("  "));
             left.push(Span::styled(
-                fragment.content.lines().count().to_string(),
+                widgets::count_lines(&fragment.content).to_string(),
                 Style::default().fg(theme.accent),
             ));
             left.push(Span::styled(" L", Style::default().fg(theme.muted)));
@@ -487,13 +490,7 @@ fn make_readme_line(
     if options.lines {
         left.push(Span::styled("  ·  ", Style::default().fg(theme.rule)));
         left.push(Span::styled(
-            snippet
-                .readme
-                .as_deref()
-                .unwrap_or_default()
-                .lines()
-                .count()
-                .to_string(),
+            widgets::count_lines(snippet.readme.as_deref().unwrap_or_default()).to_string(),
             Style::default().fg(theme.accent),
         ));
         left.push(Span::styled(" L", Style::default().fg(theme.muted)));
@@ -776,12 +773,7 @@ fn draw_fragment_tree(frame: &mut Frame<'_>, app: &mut App, snippet: &Snippet, a
     }
 
     let readme_lines = if readme {
-        snippet
-            .readme
-            .as_deref()
-            .unwrap_or_default()
-            .lines()
-            .count()
+        widgets::count_lines(snippet.readme.as_deref().unwrap_or_default())
     } else {
         0
     };
@@ -801,7 +793,7 @@ fn draw_fragment_tree(frame: &mut Frame<'_>, app: &mut App, snippet: &Snippet, a
     let line_width = snippet
         .loaded_fragments
         .iter()
-        .map(|fragment| fragment.content.lines().count())
+        .map(|fragment| widgets::count_lines(&fragment.content))
         .chain(readme.then_some(readme_lines))
         .map(|count| count.to_string().len())
         .max()
@@ -855,7 +847,9 @@ fn draw_fragment_tree(frame: &mut Frame<'_>, app: &mut App, snippet: &Snippet, a
             .title_width
             .saturating_sub(text_width(&label) as usize);
         let badge = fragment.map_or("md", |fragment| icons::language_badge(&fragment.language));
-        let line_count = fragment.map_or(readme_lines, |fragment| fragment.content.lines().count());
+        let line_count = fragment.map_or(readme_lines, |fragment| {
+            widgets::count_lines(&fragment.content)
+        });
         let mut spans = vec![
             Span::raw("  "),
             Span::styled(

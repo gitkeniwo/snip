@@ -17,6 +17,121 @@ const GIST_COLUMN_WIDTH: usize = 3;
 const COMPACT_PIN_WIDTH: usize = 2;
 const LOCKED_MARKER_WIDTH: usize = 2;
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct VisibleListSummary {
+    pub any_badge: bool,
+    pub any_pinned: bool,
+    pub flags_mask: u8,
+}
+
+impl VisibleListSummary {
+    #[inline]
+    pub(crate) fn record(&mut self, has_badge: bool, has_date: bool, locked: bool, pinned: bool) {
+        self.any_badge |= has_badge;
+        self.any_pinned |= pinned;
+        let bit = (u8::from(has_date) << 1) | u8::from(locked);
+        self.flags_mask |= 1 << bit;
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum SearchHighlighter {
+    Ascii(String),
+    Unicode(Regex),
+}
+
+impl SearchHighlighter {
+    pub(crate) fn new(query: &str) -> Option<Self> {
+        if query.is_empty() {
+            return None;
+        }
+        if query.is_ascii() {
+            Some(Self::Ascii(query.to_ascii_lowercase()))
+        } else {
+            RegexBuilder::new(&regex::escape(query))
+                .case_insensitive(true)
+                .build()
+                .ok()
+                .map(Self::Unicode)
+        }
+    }
+
+    fn find(&self, haystack: &str) -> Option<(usize, usize)> {
+        match self {
+            Self::Ascii(needle) => {
+                find_ascii_case_insensitive(haystack.as_bytes(), needle.as_bytes())
+            }
+            Self::Unicode(regex) => regex.find(haystack).map(|m| (m.start(), m.end())),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CachedSearchMatcher {
+    query: String,
+    matcher: Option<SearchHighlighter>,
+}
+
+impl CachedSearchMatcher {
+    pub(crate) fn sync(&mut self, query: &str) {
+        if self.query == query {
+            return;
+        }
+        self.query.clear();
+        self.query.push_str(query);
+        self.matcher = SearchHighlighter::new(query);
+    }
+
+    fn matches(&self, query: &str) -> bool {
+        self.query == query
+    }
+
+    fn as_ref(&self) -> Option<&SearchHighlighter> {
+        self.matcher.as_ref()
+    }
+}
+
+enum MatcherRef<'a> {
+    Borrowed(&'a SearchHighlighter),
+    Owned(SearchHighlighter),
+}
+
+impl MatcherRef<'_> {
+    fn as_ref(&self) -> &SearchHighlighter {
+        match self {
+            Self::Borrowed(matcher) => matcher,
+            Self::Owned(matcher) => matcher,
+        }
+    }
+}
+
+fn find_ascii_case_insensitive(haystack: &[u8], needle_lower: &[u8]) -> Option<(usize, usize)> {
+    let needle_len = needle_lower.len();
+    if needle_len == 0 || haystack.len() < needle_len {
+        return None;
+    }
+    let first = needle_lower[0];
+    let search_end = haystack.len() - needle_len + 1;
+    let mut pos = 0;
+    while pos < search_end {
+        let rel = if first.is_ascii_lowercase() {
+            memchr::memchr2(
+                first,
+                first.to_ascii_uppercase(),
+                &haystack[pos..search_end],
+            )
+        } else {
+            memchr::memchr(first, &haystack[pos..search_end])
+        }?;
+        let idx = pos + rel;
+        if needle_len == 1 || haystack[idx..idx + needle_len].eq_ignore_ascii_case(needle_lower) {
+            return Some((idx, idx + needle_len));
+        }
+        pos = idx + 1;
+    }
+    None
+}
+
 /// Optional row columns, removed in priority order to protect the title.
 struct RowColumns {
     date: bool,
@@ -68,28 +183,58 @@ fn row_columns(
 /// Optional gutters that shift aligned row content use one conservative
 /// decision for the whole table. Dates remain per-row because they are
 /// right-aligned.
+fn table_columns_from_summary(
+    width: usize,
+    compact: bool,
+    summary: VisibleListSummary,
+) -> TableColumns {
+    let fixed_width = |locked| {
+        usize::from(compact) * COMPACT_PIN_WIDTH + usize::from(locked) * LOCKED_MARKER_WIDTH
+    };
+    let mut gist = compact && summary.any_badge;
+    if gist {
+        for combo in 0..4u8 {
+            if summary.flags_mask & (1 << combo) != 0 {
+                let date_available = (combo & 0b10) != 0;
+                let locked = (combo & 0b01) != 0;
+                if !row_columns(width, date_available, true, true, fixed_width(locked)).gist {
+                    gist = false;
+                    break;
+                }
+            }
+        }
+    }
+    let mut badge = true;
+    for combo in 0..4u8 {
+        if summary.flags_mask & (1 << combo) != 0 {
+            let date_available = (combo & 0b10) != 0;
+            let locked = (combo & 0b01) != 0;
+            if !row_columns(width, date_available, gist, true, fixed_width(locked)).badge {
+                badge = false;
+                break;
+            }
+        }
+    }
+    TableColumns {
+        gist,
+        badge,
+        pin_gutter: summary.any_pinned,
+    }
+}
+
+#[cfg(test)]
 fn table_columns<I>(width: usize, gist_available: bool, compact: bool, rows: I) -> TableColumns
 where
     I: IntoIterator<Item = (bool, bool, bool)>,
 {
-    let rows = rows.into_iter().collect::<Vec<_>>();
-    let fixed_width = |locked| {
-        usize::from(compact) * COMPACT_PIN_WIDTH + usize::from(locked) * LOCKED_MARKER_WIDTH
+    let mut summary = VisibleListSummary {
+        any_badge: gist_available,
+        ..VisibleListSummary::default()
     };
-    let gist = compact
-        && gist_available
-        && rows.iter().all(|&(date_available, locked, _)| {
-            row_columns(width, date_available, true, true, fixed_width(locked)).gist
-        });
-    let badge = rows.iter().all(|&(date_available, locked, _)| {
-        row_columns(width, date_available, gist, true, fixed_width(locked)).badge
-    });
-    let pin_gutter = rows.iter().any(|&(_, _, pinned)| pinned);
-    TableColumns {
-        gist,
-        badge,
-        pin_gutter,
+    for (date_available, locked, pinned) in rows {
+        summary.record(false, date_available, locked, pinned);
     }
+    table_columns_from_summary(width, compact, summary)
 }
 
 /// Width of the gist marker in a row: one leading space plus the glyph, or
@@ -101,163 +246,190 @@ fn gist_marker(app: &App, snippet: &crate::domain::Snippet) -> Option<[Span<'sta
         .map(|badge| crate::tui::gist_panel::glyph(*badge, app.theme))
 }
 
+fn fallback_visible_summary(app: &App) -> VisibleListSummary {
+    let mut summary = VisibleListSummary::default();
+    let has_any_badges = !app.gist_badges.is_empty();
+    for row in &app.visible {
+        if let Some(snippet) = app.catalog.get(row.snippet_id) {
+            summary.record(
+                has_any_badges && app.gist_badges.contains_key(&row.snippet_id),
+                snippet_date_yymmdd_bytes(snippet).is_some(),
+                snippet.locked,
+                snippet.pinned,
+            );
+        }
+    }
+    summary
+}
+
 /// Comfortable rows use two terminal lines; compact rows use one. Mouse
 /// hit-testing derives the row height from the same density setting.
 pub fn items(app: &App, width: u16) -> Vec<ListItem<'static>> {
+    visible_items(app, width, 0..app.visible.len())
+}
+
+/// Builds `ListItem`s only for `range` in `app.visible`, preserving the global
+/// item index for retained-selection styling while avoiding work for offscreen rows.
+pub(crate) fn visible_items(
+    app: &App,
+    width: u16,
+    range: std::ops::Range<usize>,
+) -> Vec<ListItem<'static>> {
+    let start = range.start.min(app.visible.len());
+    let end = range.end.min(app.visible.len());
+    if start >= end {
+        return Vec::new();
+    }
     let width = width as usize;
-    let search_matcher = literal_search_matcher(&app.search.query);
+    let search_matcher = if app.search.query.is_empty() {
+        None
+    } else if app.search_matcher.matches(&app.search.query) {
+        app.search_matcher.as_ref().map(MatcherRef::Borrowed)
+    } else {
+        SearchHighlighter::new(&app.search.query).map(MatcherRef::Owned)
+    };
+    let matcher_ref = search_matcher.as_ref().map(MatcherRef::as_ref);
     // Compact rows reserve the badge cell for every row so the date column stays
     // aligned, but only when some visible snippet is actually published —
     // a library with no gists gives up no width at all.
-    let any_badge = app
-        .visible
-        .iter()
-        .any(|row| app.gist_badges.contains_key(&row.snippet_id));
+    let summary = if app.visible_summary.flags_mask != 0 {
+        app.visible_summary
+    } else {
+        fallback_visible_summary(app)
+    };
     // Badge and gist columns shift every title, while the pin gutter shifts the
     // second line. All three are table decisions so mixed state stays aligned.
-    let table_columns = table_columns(
-        width,
-        any_badge,
-        app.density == TuiDensitySetting::Compact,
-        app.visible.iter().filter_map(|row| {
-            app.catalog.get(row.snippet_id).map(|snippet| {
-                (
-                    snippet_date_yymmdd(snippet).is_some(),
-                    snippet.locked,
-                    snippet.pinned,
-                )
-            })
-        }),
-    );
-    app.visible
-        .iter()
-        .enumerate()
-        .filter_map(|(index, row)| {
-            let snippet = app.catalog.get(row.snippet_id)?;
-            let date_str = snippet_date_yymmdd(snippet);
-            if app.density == TuiDensitySetting::Compact {
-                let columns = row_columns(
-                    width,
-                    date_str.is_some(),
-                    table_columns.gist,
-                    table_columns.badge,
-                    COMPACT_PIN_WIDTH + usize::from(snippet.locked) * LOCKED_MARKER_WIDTH,
-                );
-                let line = compact_line(
-                    app,
-                    snippet,
-                    width,
-                    date_str.filter(|_| columns.date),
-                    columns.gist,
-                    columns.badge,
-                    search_matcher.as_ref(),
-                );
-                let line = if app.focus != super::state::Pane::List
-                    && app.list_state.selected() == Some(index)
-                {
-                    retained_line(line, app.theme)
-                } else {
-                    line
-                };
-                return Some(ListItem::new(line));
-            }
-            // Comfortable rows carry the badge at the end of line two, so line
-            // one reserves nothing for it.
-            let badge = gist_marker(app, snippet);
-            let badge_width = badge
-                .as_ref()
-                .map_or(0, |_| crate::tui::gist_panel::GLYPH_WIDTH + 1);
-            let marker_width = usize::from(snippet.locked) * LOCKED_MARKER_WIDTH;
+    let table_columns =
+        table_columns_from_summary(width, app.density == TuiDensitySetting::Compact, summary);
+    let mut rendered = Vec::with_capacity(end - start);
+    for (rel_index, row) in app.visible[start..end].iter().enumerate() {
+        let index = start + rel_index;
+        let Some(snippet) = app.catalog.get(row.snippet_id) else {
+            continue;
+        };
+        let date_bytes = snippet_date_yymmdd_bytes(snippet);
+        if app.density == TuiDensitySetting::Compact {
             let columns = row_columns(
                 width,
-                date_str.is_some(),
-                false,
+                date_bytes.is_some(),
+                table_columns.gist,
                 table_columns.badge,
-                marker_width,
+                COMPACT_PIN_WIDTH + usize::from(snippet.locked) * LOCKED_MARKER_WIDTH,
             );
-            let left_width = usize::from(columns.badge) * BADGE_COLUMN_WIDTH;
-            let date_width = usize::from(columns.date) * DATE_COLUMN_WIDTH;
-            let title_width = width.saturating_sub(left_width + date_width + marker_width);
-            let title = truncate_end_guarded(
-                &snippet.title,
-                title_width,
-                date_width == 0 && marker_width == 0,
-            );
-            let used = left_width + text_width(&title) as usize + date_width + marker_width;
-            let padding = " ".repeat(width.saturating_sub(used));
-            let mut first = Vec::new();
-            if columns.badge {
-                first.extend([
-                    Span::styled(
-                        format!("{:<3}", snippet_badge(snippet)),
-                        Style::default().fg(app.theme.accent_alt),
-                    ),
-                    Span::raw(" "),
-                ]);
-            }
-            first.extend(search_spans(
+            let line = compact_line(
                 app,
-                search_matcher.as_ref(),
-                &title,
-                Style::default().add_modifier(Modifier::BOLD),
-            ));
-            first.push(Span::raw(padding));
-            if let Some(date) = date_str.filter(|_| columns.date) {
-                first.push(Span::styled(
-                    format!(" {date}"),
-                    Style::default().fg(app.theme.muted),
-                ));
-            }
-            if snippet.locked {
-                first.push(Span::styled(" ⊘", Style::default().fg(app.theme.error)));
-            }
-
-            // The second line is built into a narrowed width so the badge has
-            // somewhere to sit, then right-aligned into the tail it left free.
-            let second_width = width.saturating_sub(badge_width);
-            let indent = second_line_indent(columns.badge, table_columns.pin_gutter, second_width);
-            let mut second = if let Some(excerpt) = row.excerpt.as_ref() {
-                let excerpt = truncate_search_excerpt(
-                    excerpt,
-                    second_width.saturating_sub(indent),
-                    badge.is_none(),
-                    search_matcher.as_ref(),
-                );
-                let mut spans = vec![pin_gutter(app, snippet.pinned, indent)];
-                spans.extend(search_spans(
-                    app,
-                    search_matcher.as_ref(),
-                    &excerpt,
-                    Style::default().fg(app.theme.muted),
-                ));
-                Line::from(spans)
-            } else {
-                metadata_line(
-                    app,
-                    snippet,
-                    second_width,
-                    indent,
-                    badge.is_none(),
-                    search_matcher.as_ref(),
-                )
-            };
-            if let Some(spans) = badge {
-                let pad =
-                    width.saturating_sub(second.width() + crate::tui::gist_panel::GLYPH_WIDTH);
-                second.spans.push(Span::raw(" ".repeat(pad)));
-                second.spans.extend(spans);
-            }
-            let first = Line::from(first);
-            let first = if app.focus != super::state::Pane::List
+                snippet,
+                width,
+                date_bytes.filter(|_| columns.date),
+                columns.gist,
+                columns.badge,
+                matcher_ref,
+            );
+            let line = if app.focus != super::state::Pane::List
                 && app.list_state.selected() == Some(index)
             {
+                retained_line(line, app.theme)
+            } else {
+                line
+            };
+            rendered.push(ListItem::new(line));
+            continue;
+        }
+        // Comfortable rows carry the badge at the end of line two, so line
+        // one reserves nothing for it.
+        let badge = gist_marker(app, snippet);
+        let badge_width = badge
+            .as_ref()
+            .map_or(0, |_| crate::tui::gist_panel::GLYPH_WIDTH + 1);
+        let marker_width = usize::from(snippet.locked) * LOCKED_MARKER_WIDTH;
+        let columns = row_columns(
+            width,
+            date_bytes.is_some(),
+            false,
+            table_columns.badge,
+            marker_width,
+        );
+        let left_width = usize::from(columns.badge) * BADGE_COLUMN_WIDTH;
+        let date_width = usize::from(columns.date) * DATE_COLUMN_WIDTH;
+        let title_width = width.saturating_sub(left_width + date_width + marker_width);
+        let title = truncate_end_guarded(
+            &snippet.title,
+            title_width,
+            date_width == 0 && marker_width == 0,
+        );
+        let used = left_width + text_width(&title) as usize + date_width + marker_width;
+        let padding = " ".repeat(width.saturating_sub(used));
+        let mut first = Vec::new();
+        if columns.badge {
+            first.extend([
+                Span::styled(
+                    format!("{:<3}", snippet_badge(snippet)),
+                    Style::default().fg(app.theme.accent_alt),
+                ),
+                Span::raw(" "),
+            ]);
+        }
+        first.extend(search_spans(
+            app,
+            matcher_ref,
+            &title,
+            Style::default().add_modifier(Modifier::BOLD),
+        ));
+        first.push(Span::raw(padding));
+        if let Some(date) = date_bytes.filter(|_| columns.date) {
+            first.push(Span::styled(
+                format_date_prefix(date),
+                Style::default().fg(app.theme.muted),
+            ));
+        }
+        if snippet.locked {
+            first.push(Span::styled(" ⊘", Style::default().fg(app.theme.error)));
+        }
+
+        // The second line is built into a narrowed width so the badge has
+        // somewhere to sit, then right-aligned into the tail it left free.
+        let second_width = width.saturating_sub(badge_width);
+        let indent = second_line_indent(columns.badge, table_columns.pin_gutter, second_width);
+        let mut second = if let Some(excerpt) = row.excerpt.as_ref() {
+            let excerpt = truncate_search_excerpt(
+                excerpt,
+                second_width.saturating_sub(indent),
+                badge.is_none(),
+                matcher_ref,
+            );
+            let mut spans = vec![pin_gutter(app, snippet.pinned, indent)];
+            spans.extend(search_spans(
+                app,
+                matcher_ref,
+                &excerpt,
+                Style::default().fg(app.theme.muted),
+            ));
+            Line::from(spans)
+        } else {
+            metadata_line(
+                app,
+                snippet,
+                second_width,
+                indent,
+                badge.is_none(),
+                matcher_ref,
+            )
+        };
+        if let Some(spans) = badge {
+            let pad = width.saturating_sub(second.width() + crate::tui::gist_panel::GLYPH_WIDTH);
+            second.spans.push(Span::raw(" ".repeat(pad)));
+            second.spans.extend(spans);
+        }
+        let first = Line::from(first);
+        let first =
+            if app.focus != super::state::Pane::List && app.list_state.selected() == Some(index) {
                 retained_line(first, app.theme)
             } else {
                 first
             };
-            Some(ListItem::new(vec![first, second]))
-        })
-        .collect()
+        rendered.push(ListItem::new(vec![first, second]));
+    }
+    rendered
 }
 
 fn retained_line(mut line: Line<'static>, theme: super::theme::TuiTheme) -> Line<'static> {
@@ -276,10 +448,10 @@ fn compact_line(
     app: &App,
     snippet: &crate::domain::Snippet,
     width: usize,
-    date: Option<String>,
+    date: Option<[u8; 6]>,
     show_gist: bool,
     show_badge: bool,
-    search_matcher: Option<&Regex>,
+    search_matcher: Option<&SearchHighlighter>,
 ) -> Line<'static> {
     let badge_width = usize::from(show_badge) * BADGE_COLUMN_WIDTH;
     let date_width = usize::from(date.is_some()) * DATE_COLUMN_WIDTH;
@@ -355,7 +527,7 @@ fn compact_line(
     }
     if let Some(date) = date {
         spans.push(Span::styled(
-            format!(" {date}"),
+            format_date_prefix(date),
             Style::default().fg(app.theme.muted),
         ));
     }
@@ -402,14 +574,9 @@ fn compact_pin(pinned: bool, color: ratatui::style::Color) -> Span<'static> {
 }
 
 /// Compiles the literal, case-insensitive matcher once per rendered list.
-fn literal_search_matcher(query: &str) -> Option<Regex> {
-    if query.is_empty() {
-        return None;
-    }
-    RegexBuilder::new(&regex::escape(query))
-        .case_insensitive(true)
-        .build()
-        .ok()
+#[cfg(test)]
+fn literal_search_matcher(query: &str) -> Option<SearchHighlighter> {
+    SearchHighlighter::new(query)
 }
 
 /// Splits visible search matches into their own spans. The warning background
@@ -417,7 +584,7 @@ fn literal_search_matcher(query: &str) -> Option<Regex> {
 /// selected-row style, which intentionally owns foreground and background.
 fn search_spans(
     app: &App,
-    matcher: Option<&Regex>,
+    matcher: Option<&SearchHighlighter>,
     value: &str,
     base: Style,
 ) -> Vec<Span<'static>> {
@@ -427,10 +594,9 @@ fn search_spans(
     if value.is_empty() {
         return vec![Span::styled(value.to_owned(), base)];
     }
-    let matches = matcher.find_iter(value).collect::<Vec<_>>();
-    if matches.is_empty() {
+    let Some((mut m_start, mut m_end)) = matcher.find(value) else {
         return vec![Span::styled(value.to_owned(), base)];
-    }
+    };
 
     let matched = base
         .fg(app
@@ -438,20 +604,25 @@ fn search_spans(
             .legible_on(app.theme.warning, app.theme.selection_fg))
         .bg(app.theme.warning)
         .add_modifier(Modifier::BOLD | Modifier::UNDERLINED);
-    let mut spans = Vec::with_capacity(matches.len() * 2 + 1);
-    let mut start = 0;
-    for found in matches {
-        if start < found.start() {
-            spans.push(Span::styled(value[start..found.start()].to_owned(), base));
+    let mut spans = Vec::with_capacity(4);
+    let mut cursor = 0;
+    loop {
+        if cursor < m_start {
+            spans.push(Span::styled(value[cursor..m_start].to_owned(), base));
         }
-        spans.push(Span::styled(
-            value[found.start()..found.end()].to_owned(),
-            matched,
-        ));
-        start = found.end();
+        spans.push(Span::styled(value[m_start..m_end].to_owned(), matched));
+        cursor = m_end;
+        if cursor >= value.len() {
+            break;
+        }
+        let Some((rel_start, rel_end)) = matcher.find(&value[cursor..]) else {
+            break;
+        };
+        m_start = cursor + rel_start;
+        m_end = cursor + rel_end;
     }
-    if start < value.len() {
-        spans.push(Span::styled(value[start..].to_owned(), base));
+    if cursor < value.len() {
+        spans.push(Span::styled(value[cursor..].to_owned(), base));
     }
     spans
 }
@@ -462,7 +633,7 @@ fn truncate_search_excerpt(
     value: &str,
     width: usize,
     guard_trailing_ellipsis: bool,
-    matcher: Option<&Regex>,
+    matcher: Option<&SearchHighlighter>,
 ) -> String {
     if text_width(value) as usize <= width {
         return value.to_owned();
@@ -472,10 +643,10 @@ fn truncate_search_excerpt(
     } else {
         width
     };
-    let Some(found) = matcher.and_then(|matcher| matcher.find(value)) else {
+    let Some((found_start, found_end)) = matcher.and_then(|matcher| matcher.find(value)) else {
         return widgets::truncate_end(value, width);
     };
-    if text_width(&value[..found.end()]) as usize <= width {
+    if text_width(&value[..found_end]) as usize <= width {
         return widgets::truncate_end(value, width);
     }
     if width <= 1 {
@@ -483,7 +654,7 @@ fn truncate_search_excerpt(
     }
     format!(
         "…{}",
-        widgets::truncate_end(&value[found.start()..], width - 1)
+        widgets::truncate_end(&value[found_start..], width - 1)
     )
 }
 
@@ -506,28 +677,35 @@ fn second_line_indent(show_badge: bool, reserve_pin_gutter: bool, width: usize) 
         .min(width)
 }
 
-fn snippet_date_yymmdd(snippet: &crate::domain::Snippet) -> Option<String> {
+#[inline]
+pub(crate) fn snippet_date_yymmdd_bytes(snippet: &crate::domain::Snippet) -> Option<[u8; 6]> {
     let timestamp = snippet
         .modified_at
         .as_deref()
         .unwrap_or_else(|| snippet.created_at.as_str());
-    if timestamp.len() >= 10 {
-        let bytes = timestamp.as_bytes();
-        if bytes[4] == b'-'
-            && bytes[7] == b'-'
-            && bytes[2..4].iter().all(u8::is_ascii_digit)
-            && bytes[5..7].iter().all(u8::is_ascii_digit)
-            && bytes[8..10].iter().all(u8::is_ascii_digit)
-        {
-            return Some(format!(
-                "{}{}{}",
-                &timestamp[2..4],
-                &timestamp[5..7],
-                &timestamp[8..10]
-            ));
-        }
+    let bytes = timestamp.as_bytes();
+    if bytes.len() >= 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes[0..4].iter().all(u8::is_ascii_digit)
+        && bytes[5..7].iter().all(u8::is_ascii_digit)
+        && bytes[8..10].iter().all(u8::is_ascii_digit)
+    {
+        Some([bytes[2], bytes[3], bytes[5], bytes[6], bytes[8], bytes[9]])
+    } else {
+        None
     }
-    None
+}
+
+fn format_date_prefix(date: [u8; 6]) -> String {
+    let bytes = [b' ', date[0], date[1], date[2], date[3], date[4], date[5]];
+    String::from_utf8(bytes.to_vec()).expect("ASCII digits are valid UTF-8")
+}
+
+#[cfg(test)]
+fn snippet_date_yymmdd(snippet: &crate::domain::Snippet) -> Option<String> {
+    snippet_date_yymmdd_bytes(snippet)
+        .map(|bytes| String::from_utf8(bytes.to_vec()).expect("ASCII digits are valid UTF-8"))
 }
 
 fn metadata_line(
@@ -536,7 +714,7 @@ fn metadata_line(
     width: usize,
     indent: usize,
     guard_trailing_ellipsis: bool,
-    search_matcher: Option<&Regex>,
+    search_matcher: Option<&SearchHighlighter>,
 ) -> Line<'static> {
     let folder_path = crate::domain::folder_label(&snippet.folder).replace('/', " > ");
     let folder = format!("[{folder_path}]");
@@ -858,5 +1036,91 @@ mod tests {
         assert!(text.contains("★ "));
         assert!(text.contains(" ⊘"));
         assert_eq!(text_width(&text), 14);
+    }
+
+    #[test]
+    fn table_columns_from_summary_matches_bruteforce_across_all_flag_masks() {
+        for flags_mask in 0..16u8 {
+            let mut rows = Vec::new();
+            for combo in 0..4u8 {
+                if flags_mask & (1 << combo) != 0 {
+                    let has_date = (combo & 0b10) != 0;
+                    let locked = (combo & 0b01) != 0;
+                    rows.push((has_date, locked));
+                }
+            }
+            for any_badge in [false, true] {
+                for any_pinned in [false, true] {
+                    for compact in [false, true] {
+                        for width in 0..=40 {
+                            let summary = VisibleListSummary {
+                                any_badge,
+                                any_pinned,
+                                flags_mask,
+                            };
+                            let fast = table_columns_from_summary(width, compact, summary);
+
+                            let fixed_width = |locked| {
+                                usize::from(compact) * COMPACT_PIN_WIDTH
+                                    + usize::from(locked) * LOCKED_MARKER_WIDTH
+                            };
+                            let expected_gist = compact
+                                && any_badge
+                                && rows.iter().all(|&(d, l)| {
+                                    row_columns(width, d, true, true, fixed_width(l)).gist
+                                });
+                            let expected_badge = rows.iter().all(|&(d, l)| {
+                                row_columns(width, d, expected_gist, true, fixed_width(l)).badge
+                            });
+                            assert_eq!(fast.gist, expected_gist);
+                            assert_eq!(fast.badge, expected_badge);
+                            assert_eq!(fast.pin_gutter, any_pinned);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ascii_search_highlighter_matches_regex_for_ascii_and_mixed_haystacks() {
+        let temporary = tempfile::tempdir().unwrap();
+        let library =
+            crate::filesystem::Library::init(&temporary.path().join("SearchHL.sniplib"), None)
+                .unwrap();
+        let app = App::new(library, &crate::config::AppConfig::default()).unwrap();
+        let base = Style::default().fg(app.theme.muted);
+
+        for (query, haystack) in [
+            ("brew", "Reminders in homebrew-core and BREW"),
+            ("aa", "aaa"),
+            ("1", "101 Dalmatians"),
+            ("foo", "中文 Foo bar foo_baz"),
+            ("café", "CAFÉ latte café"),
+        ] {
+            let hl = SearchHighlighter::new(query).unwrap();
+            let regex = RegexBuilder::new(&regex::escape(query))
+                .case_insensitive(true)
+                .build()
+                .unwrap();
+            let got = search_spans(&app, Some(&hl), haystack, base);
+            let expected_matches: Vec<(usize, usize)> = regex
+                .find_iter(haystack)
+                .map(|m| (m.start(), m.end()))
+                .collect();
+            let mut cursor = 0;
+            let mut reconstructed = String::new();
+            let mut got_matches = Vec::new();
+            for span in &got {
+                let len = span.content.len();
+                reconstructed.push_str(span.content.as_ref());
+                if span.style.add_modifier.contains(Modifier::UNDERLINED) {
+                    got_matches.push((cursor, cursor + len));
+                }
+                cursor += len;
+            }
+            assert_eq!(reconstructed, haystack);
+            assert_eq!(got_matches, expected_matches, "{query:?} in {haystack:?}");
+        }
     }
 }
