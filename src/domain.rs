@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use uuid::Uuid;
 
@@ -69,6 +71,20 @@ impl<'a> FolderFilter<'a> {
     /// (`Uncategorized`) and never matches descendants — otherwise it would
     /// silently select the entire library.
     pub fn matches(&self, folder: &str) -> bool {
+        if self.path.is_empty() {
+            return folder.is_empty();
+        }
+        if self.path.is_ascii() && folder.is_ascii() {
+            if folder.eq_ignore_ascii_case(self.path) {
+                return true;
+            }
+            if !self.include_descendants {
+                return false;
+            }
+            return folder.len() > self.path.len()
+                && folder.as_bytes()[self.path.len()] == b'/'
+                && folder.as_bytes()[..self.path.len()].eq_ignore_ascii_case(self.path.as_bytes());
+        }
         let filter = self.path.to_lowercase();
         let candidate = folder.to_lowercase();
         if candidate == filter {
@@ -293,6 +309,35 @@ impl std::ops::Deref for Snippet {
     }
 }
 
+#[derive(Debug)]
+struct CatalogIndex {
+    by_id: HashMap<Uuid, usize>,
+    sorted_ids: Vec<u128>,
+}
+
+impl CatalogIndex {
+    fn build(snippets: &[Snippet]) -> Self {
+        let mut by_id = HashMap::with_capacity(snippets.len());
+        let mut sorted_ids = Vec::with_capacity(snippets.len());
+        for (pos, snippet) in snippets.iter().enumerate() {
+            by_id.entry(snippet.id).or_insert(pos);
+            sorted_ids.push(snippet.id.as_u128());
+        }
+        sorted_ids.sort_unstable();
+        sorted_ids.dedup();
+        Self { by_id, sorted_ids }
+    }
+}
+
+#[derive(Debug, Default)]
+struct LazyCatalogIndex(OnceLock<CatalogIndex>);
+
+impl Clone for LazyCatalogIndex {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct CatalogSnapshot {
     pub library: LibraryManifest,
@@ -300,23 +345,72 @@ pub struct CatalogSnapshot {
     pub snippets: Vec<Snippet>,
     pub folders: Vec<String>,
     pub tags: Vec<String>,
+    #[serde(skip)]
+    index: LazyCatalogIndex,
 }
 
 impl CatalogSnapshot {
+    pub fn new(
+        library: LibraryManifest,
+        root: PathBuf,
+        snippets: Vec<Snippet>,
+        folders: Vec<String>,
+        tags: Vec<String>,
+    ) -> Self {
+        Self {
+            library,
+            root,
+            snippets,
+            folders,
+            tags,
+            index: LazyCatalogIndex::default(),
+        }
+    }
+
+    fn index(&self) -> &CatalogIndex {
+        self.index
+            .0
+            .get_or_init(|| CatalogIndex::build(&self.snippets))
+    }
+
+    /// Discards the cached lookup/citation index so subsequent queries reflect
+    /// direct mutations to `self.snippets`.
+    pub fn invalidate_index(&mut self) {
+        self.index = LazyCatalogIndex::default();
+    }
+
+    pub fn get(&self, id: Uuid) -> Option<&Snippet> {
+        self.index()
+            .by_id
+            .get(&id)
+            .and_then(|&pos| self.snippets.get(pos))
+    }
+
     /// The shortest prefix of the snippet's simple UUID that no other live snippet
     /// shares, never shorter than 8 hex digits. This is what `Y` copies and what the
     /// `citation` JSON field reports, so `snip show <citation>` always resolves.
     pub fn citation_prefix(&self, id: Uuid) -> String {
         let own = id.as_u128();
-        let shared = self
-            .snippets
-            .iter()
-            .filter(|snippet| snippet.id != id)
-            .map(|snippet| ((own ^ snippet.id.as_u128()).leading_zeros() / 4) as usize)
+        let sorted_ids = &self.index().sorted_ids;
+        let (pred, succ) = match sorted_ids.binary_search(&own) {
+            Ok(pos) => (
+                pos.checked_sub(1).map(|index| sorted_ids[index]),
+                sorted_ids.get(pos + 1).copied(),
+            ),
+            Err(insert) => (
+                insert.checked_sub(1).map(|index| sorted_ids[index]),
+                sorted_ids.get(insert).copied(),
+            ),
+        };
+        let shared = [pred, succ]
+            .into_iter()
+            .flatten()
+            .map(|other| ((own ^ other).leading_zeros() / 4) as usize)
             .max()
             .unwrap_or(0);
         let length = (shared + 1).clamp(8, 32);
-        id.simple().to_string()[..length].to_owned()
+        let mut buf = [0u8; 32];
+        id.simple().encode_lower(&mut buf)[..length].to_owned()
     }
 }
 
@@ -457,6 +551,207 @@ mod tests {
         let filter = FolderFilter::recursive("图床");
         assert!(filter.matches("图床/配置"));
         assert!(!filter.matches("图床配置"));
+        let accent = FolderFilter::recursive("Café");
+        assert!(accent.matches("café/Notes"));
+        assert!(!accent.matches("cafeteria"));
+        let turkish = FolderFilter::exact("İstanbul");
+        assert!(turkish.matches("i\u{307}stanbul"));
+    }
+
+    #[test]
+    fn folder_filter_ascii_fast_path_handles_case_and_boundaries() {
+        let recursive = FolderFilter::recursive("Work/Rust");
+        assert!(recursive.matches("work/rust"));
+        assert!(recursive.matches("WORK/RUST/Async"));
+        assert!(!recursive.matches("work/rustacean"));
+        assert!(!recursive.matches("work"));
+        assert!(!FolderFilter::exact("Work/Rust").matches("work/rust/async"));
+        assert!(!FolderFilter::recursive("").matches("anything"));
+    }
+
+    fn test_catalog(ids: &[Uuid]) -> CatalogSnapshot {
+        let snippets = ids
+            .iter()
+            .enumerate()
+            .map(|(index, &id)| Snippet {
+                manifest: SnippetManifest {
+                    schema_version: SCHEMA_VERSION,
+                    id,
+                    title: format!("Snippet {index}"),
+                    tags: Vec::new(),
+                    pinned: false,
+                    locked: false,
+                    created_at: "2026-01-01T00:00:00Z".to_owned(),
+                    source: None,
+                    remotes: Vec::new(),
+                    fragments: Vec::new(),
+                    extra: toml::Table::new(),
+                },
+                readme: None,
+                folder: String::new(),
+                package_path: PathBuf::from(format!("snippets/s-{index}")),
+                modified_at: None,
+                fingerprint: Fingerprint(String::new()),
+                loaded_fragments: Vec::new(),
+            })
+            .collect();
+        CatalogSnapshot::new(
+            LibraryManifest {
+                format: FORMAT_NAME.to_owned(),
+                schema_version: SCHEMA_VERSION,
+                id: Uuid::nil(),
+                name: "Test".to_owned(),
+                created_at: "2026-01-01T00:00:00Z".to_owned(),
+                extra: toml::Table::new(),
+            },
+            PathBuf::new(),
+            snippets,
+            Vec::new(),
+            Vec::new(),
+        )
+    }
+
+    fn brute_force_citation_prefix(catalog: &CatalogSnapshot, id: Uuid) -> String {
+        let own = id.as_u128();
+        let shared = catalog
+            .snippets
+            .iter()
+            .filter(|snippet| snippet.id != id)
+            .map(|snippet| ((own ^ snippet.id.as_u128()).leading_zeros() / 4) as usize)
+            .max()
+            .unwrap_or(0);
+        let length = (shared + 1).clamp(8, 32);
+        id.simple().to_string()[..length].to_owned()
+    }
+
+    #[test]
+    fn catalog_get_finds_snippets_and_survives_cloning() {
+        let a = Uuid::from_u128(0x1111_1111_0000_0000_0000_0000_0000_0001);
+        let b = Uuid::from_u128(0x2222_2222_0000_0000_0000_0000_0000_0002);
+        let missing = Uuid::from_u128(0x3333_3333_0000_0000_0000_0000_0000_0003);
+
+        let empty = test_catalog(&[]);
+        assert!(empty.get(a).is_none());
+
+        let catalog = test_catalog(&[a, b]);
+        let cloned_before = catalog.clone();
+        assert_eq!(catalog.get(a).map(|snippet| snippet.id), Some(a));
+        assert_eq!(catalog.get(b).map(|snippet| snippet.id), Some(b));
+        assert!(catalog.get(missing).is_none());
+        let cloned_after = catalog.clone();
+        assert_eq!(cloned_before.get(b).map(|snippet| snippet.id), Some(b));
+        assert_eq!(cloned_after.get(a).map(|snippet| snippet.id), Some(a));
+        assert!(cloned_after.get(missing).is_none());
+    }
+
+    #[test]
+    fn citation_prefix_matches_brute_force_across_all_edge_cases() {
+        let probe = Uuid::from_u128(0x937c_aecb_a111_4000_8000_0000_0000_0001);
+
+        // 0 snippets
+        let empty = test_catalog(&[]);
+        assert_eq!(
+            empty.citation_prefix(probe),
+            brute_force_citation_prefix(&empty, probe)
+        );
+
+        // 1 snippet (member and non-member)
+        let one = test_catalog(&[probe]);
+        assert_eq!(
+            one.citation_prefix(probe),
+            brute_force_citation_prefix(&one, probe)
+        );
+        let non_member = Uuid::from_u128(0x937c_aecb_a111_4000_8000_0000_0000_0002);
+        assert_eq!(
+            one.citation_prefix(non_member),
+            brute_force_citation_prefix(&one, non_member)
+        );
+
+        // 2 snippets with 31 shared nibbles -> full 32 chars
+        let two = test_catalog(&[probe, non_member]);
+        assert_eq!(two.citation_prefix(probe).len(), 32);
+        assert_eq!(
+            two.citation_prefix(probe),
+            brute_force_citation_prefix(&two, probe)
+        );
+        assert_eq!(
+            two.citation_prefix(non_member),
+            brute_force_citation_prefix(&two, non_member)
+        );
+
+        // Synthetic duplicate UUIDs
+        let dupes = test_catalog(&[probe, probe]);
+        assert_eq!(
+            dupes.citation_prefix(probe),
+            brute_force_citation_prefix(&dupes, probe)
+        );
+
+        // Large mixed set covering 0..31 shared leading nibbles
+        let base: u128 = 0xabcd_ef01_2345_6789_0123_4567_89ab_cdef;
+        let mut ids = vec![Uuid::from_u128(base)];
+        for shift in 0..32 {
+            ids.push(Uuid::from_u128(base ^ (1u128 << (shift * 4))));
+            ids.push(Uuid::from_u128(base ^ (0x5u128 << (shift * 4))));
+        }
+        // Plus deterministic pseudo-random spread
+        let mut state: u128 = 0x1234_5678_9abc_def0_0fed_cba9_8765_4321;
+        for _ in 0..64 {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ids.push(Uuid::from_u128(state));
+        }
+        let many = test_catalog(&ids);
+        for &id in &ids {
+            assert_eq!(
+                many.citation_prefix(id),
+                brute_force_citation_prefix(&many, id),
+                "mismatch for {id}"
+            );
+        }
+        let outside = Uuid::from_u128(base ^ 0x8000_0000_0000_0000_0000_0000_0000_0000);
+        assert_eq!(
+            many.citation_prefix(outside),
+            brute_force_citation_prefix(&many, outside)
+        );
+    }
+
+    #[test]
+    fn catalog_snapshot_serialization_skips_lazy_index() {
+        let id = Uuid::from_u128(0x1111_1111_0000_0000_0000_0000_0000_0001);
+        let catalog = test_catalog(&[id]);
+        let before = serde_json::to_value(&catalog).unwrap();
+        assert!(catalog.get(id).is_some());
+        let after = serde_json::to_value(&catalog).unwrap();
+        assert_eq!(before, after);
+        assert!(after.get("index").is_none());
+    }
+
+    #[test]
+    fn clone_and_invalidate_index_reflect_mutated_snippets() {
+        let first = Uuid::from_u128(0x937c_aecb_a111_4000_8000_0000_0000_0001);
+        let second = Uuid::from_u128(0x937c_aecb_a222_4000_8000_0000_0000_0002);
+        let added = Uuid::from_u128(0x937c_aecb_a333_4000_8000_0000_0000_0003);
+
+        let mut original = test_catalog(&[first]);
+        // Populate the lazy index on `original` before cloning.
+        assert_eq!(original.get(first).map(|snippet| snippet.id), Some(first));
+        assert_eq!(original.citation_prefix(first), "937caecb");
+
+        // Cloning drops the cached index so mutating `cloned.snippets` rebuilds cleanly.
+        let mut cloned = original.clone();
+        cloned.snippets.extend(test_catalog(&[second]).snippets);
+        assert_eq!(cloned.get(second).map(|snippet| snippet.id), Some(second));
+        assert_eq!(cloned.citation_prefix(first), "937caecba1");
+        assert_eq!(cloned.citation_prefix(second), "937caecba2");
+
+        // Direct mutation followed by `invalidate_index` rebuilds the index in place.
+        original.snippets.clear();
+        original.snippets.extend(test_catalog(&[added]).snippets);
+        original.invalidate_index();
+        assert!(original.get(first).is_none());
+        assert_eq!(original.get(added).map(|snippet| snippet.id), Some(added));
+        assert_eq!(original.citation_prefix(added), "937caecb");
     }
 
     #[test]

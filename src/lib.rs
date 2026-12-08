@@ -11,6 +11,7 @@ pub mod importer;
 #[cfg(feature = "tui")]
 pub mod keys;
 pub mod language;
+pub(crate) mod parallel;
 pub mod render;
 pub mod search;
 pub mod service;

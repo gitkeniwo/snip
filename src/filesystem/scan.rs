@@ -7,11 +7,11 @@ use crate::domain::{CatalogSnapshot, Fingerprint, Fragment, Snippet, SnippetMani
 use crate::error::{Result, SnipError};
 
 use super::io::{
-    hash_entry, read_safe_file, reject_symlink, reject_symlinks_recursive,
-    validate_snippet_manifest,
+    hash_entry, read_optional_regular_file_with_mtime, read_regular_file_with_mtime,
+    reject_symlink, reject_symlinks_recursive, validate_and_resolve_snippet_manifest,
 };
 use super::library::Library;
-use super::paths::{normalize_tags, path_to_slashes, resolve_managed_path, system_time_rfc3339};
+use super::paths::{path_to_slashes, system_time_rfc3339};
 
 pub(crate) const SNIPPET_MANIFEST: &str = "snippet.toml";
 
@@ -26,18 +26,37 @@ impl Library {
             &mut folders,
         )?;
         package_paths.sort();
-        let mut snippets = package_paths
+        let mut snippets =
+            crate::parallel::map_parallel(&package_paths, |path| self.load_snippet(path))?;
+        if snippets
             .iter()
-            .map(|path| self.load_snippet(path))
-            .collect::<Result<Vec<_>>>()?;
-        snippets.sort_by(|left, right| {
-            left.folder
-                .to_lowercase()
-                .cmp(&right.folder.to_lowercase())
-                .then_with(|| left.title.to_lowercase().cmp(&right.title.to_lowercase()))
-                .then_with(|| left.id.cmp(&right.id))
-        });
-        let mut ids = HashSet::new();
+            .all(|snippet| snippet.folder.is_ascii() && snippet.title.is_ascii())
+        {
+            snippets.sort_by(|left, right| {
+                crate::sort::cmp_ignore_case(&left.folder, &right.folder)
+                    .then_with(|| crate::sort::cmp_ignore_case(&left.title, &right.title))
+                    .then_with(|| left.id.cmp(&right.id))
+            });
+        } else {
+            let keys = snippets
+                .iter()
+                .map(|snippet| {
+                    (
+                        snippet.folder.to_lowercase(),
+                        snippet.title.to_lowercase(),
+                        snippet.id,
+                    )
+                })
+                .collect::<Vec<_>>();
+            let mut order = (0..snippets.len()).collect::<Vec<_>>();
+            order.sort_by(|&left, &right| keys[left].cmp(&keys[right]));
+            let mut slots = snippets.into_iter().map(Some).collect::<Vec<_>>();
+            snippets = order
+                .into_iter()
+                .map(|index| slots[index].take().expect("each index visited once"))
+                .collect();
+        }
+        let mut ids = HashSet::with_capacity(snippets.len());
         for snippet in &snippets {
             if !ids.insert(snippet.id) {
                 return Err(SnipError::validation(format!(
@@ -57,41 +76,37 @@ impl Library {
                     .or_insert_with(|| tag.clone());
             }
         }
-        Ok(CatalogSnapshot {
-            library: self.manifest.clone(),
-            root: self.root.clone(),
+        Ok(CatalogSnapshot::new(
+            self.manifest.clone(),
+            self.root.clone(),
             snippets,
-            folders: folders.into_iter().collect(),
-            tags: tag_map.into_values().collect(),
-        })
+            folders.into_iter().collect(),
+            tag_map.into_values().collect(),
+        ))
     }
 
     pub fn load_snippet(&self, package_path: &Path) -> Result<Snippet> {
         reject_symlinks_recursive(package_path)?;
         let manifest_path = package_path.join(SNIPPET_MANIFEST);
-        reject_symlink(&manifest_path)?;
-        let manifest_bytes = fs::read(&manifest_path).map_err(|error| {
-            SnipError::validation(format!("cannot read {}: {error}", manifest_path.display()))
-        })?;
+        let (manifest_bytes, mut modified) = read_regular_file_with_mtime(&manifest_path)?;
         let manifest_text = std::str::from_utf8(&manifest_bytes).map_err(|error| {
             SnipError::validation(format!("{} is not UTF-8: {error}", manifest_path.display()))
         })?;
         let mut manifest: SnippetManifest = toml::from_str(manifest_text).map_err(|error| {
             SnipError::validation(format!("cannot parse {}: {error}", manifest_path.display()))
         })?;
-        validate_snippet_manifest(&manifest, &manifest_path)?;
-        manifest.tags = normalize_tags(&manifest.tags)?;
+        let validated =
+            validate_and_resolve_snippet_manifest(&manifest, &manifest_path, package_path)?;
+        manifest.tags = validated.tags;
 
         let mut hasher = blake3::Hasher::new();
         hash_entry(&mut hasher, SNIPPET_MANIFEST, &manifest_bytes);
-        let mut modified = fs::metadata(&manifest_path)
-            .and_then(|value| value.modified())
-            .ok();
 
         let readme_path = package_path.join("README.md");
-        let readme = if readme_path.exists() {
-            let bytes = read_safe_file(package_path, &readme_path)?;
-            update_modified(&mut modified, &readme_path);
+        let readme = if let Some((bytes, readme_modified)) =
+            read_optional_regular_file_with_mtime(&readme_path)?
+        {
+            update_modified_time(&mut modified, readme_modified);
             hash_entry(&mut hasher, "README.md", &bytes);
             Some(String::from_utf8(bytes).map_err(|error| {
                 SnipError::validation(format!("{} is not UTF-8: {error}", readme_path.display()))
@@ -100,27 +115,31 @@ impl Library {
             None
         };
 
-        let mut fragment_ids = HashSet::new();
-        let mut loaded_fragments = Vec::new();
-        for fragment in &manifest.fragments {
-            if !fragment_ids.insert(fragment.id) {
+        let mut fragment_ids = (manifest.fragments.len() > 1)
+            .then(|| HashSet::with_capacity(manifest.fragments.len()));
+        let mut loaded_fragments = Vec::with_capacity(manifest.fragments.len());
+        for (fragment, (content_path, note_path)) in
+            manifest.fragments.iter().zip(validated.fragment_paths)
+        {
+            if let Some(ids) = fragment_ids.as_mut()
+                && !ids.insert(fragment.id)
+            {
                 return Err(SnipError::validation(format!(
                     "{} has duplicate fragment UUID {}",
                     manifest_path.display(),
                     fragment.id
                 )));
             }
-            let content_path = resolve_managed_path(package_path, &fragment.file)?;
-            let bytes = read_safe_file(package_path, &content_path)?;
-            update_modified(&mut modified, &content_path);
+            let (bytes, content_modified) = read_regular_file_with_mtime(&content_path)?;
+            update_modified_time(&mut modified, content_modified);
             hash_entry(&mut hasher, &fragment.file, &bytes);
             let content = String::from_utf8(bytes).map_err(|error| {
                 SnipError::validation(format!("{} is not UTF-8: {error}", content_path.display()))
             })?;
             let note_content = if let Some(note) = &fragment.note {
-                let note_path = resolve_managed_path(package_path, note)?;
-                let bytes = read_safe_file(package_path, &note_path)?;
-                update_modified(&mut modified, &note_path);
+                let note_path = note_path.expect("validated manifest resolved note path");
+                let (bytes, note_modified) = read_regular_file_with_mtime(&note_path)?;
+                update_modified_time(&mut modified, note_modified);
                 hash_entry(&mut hasher, note, &bytes);
                 Some(String::from_utf8(bytes).map_err(|error| {
                     SnipError::validation(format!("{} is not UTF-8: {error}", note_path.display()))
@@ -423,8 +442,11 @@ fn walk_snippets(
     Ok(())
 }
 
-fn update_modified(value: &mut Option<std::time::SystemTime>, path: &Path) {
-    if let Ok(candidate) = fs::metadata(path).and_then(|metadata| metadata.modified())
+fn update_modified_time(
+    value: &mut Option<std::time::SystemTime>,
+    candidate: Option<std::time::SystemTime>,
+) {
+    if let Some(candidate) = candidate
         && value.is_none_or(|current| candidate > current)
     {
         *value = Some(candidate);
@@ -576,16 +598,16 @@ mod tests {
     #[test]
     fn resolve_and_create_lookup_ambiguity_hints_are_byte_identical() {
         let library = library();
-        let catalog = CatalogSnapshot {
-            library: library.manifest.clone(),
-            root: library.root.clone(),
-            snippets: vec![
+        let catalog = CatalogSnapshot::new(
+            library.manifest.clone(),
+            library.root.clone(),
+            vec![
                 snippet("scratch", "notes", "notes--11111111"),
                 snippet("scratch", "notes", "notes--22222222"),
             ],
-            folders: vec!["scratch".to_owned()],
-            tags: Vec::new(),
-        };
+            vec!["scratch".to_owned()],
+            Vec::new(),
+        );
 
         let resolve_error = library.resolve_snippet(&catalog, "notes").unwrap_err();
         let create_error = find_snippet_by_folder_and_title(
@@ -600,13 +622,13 @@ mod tests {
     }
 
     fn catalog_of(library: &Library, snippets: Vec<Snippet>) -> CatalogSnapshot {
-        CatalogSnapshot {
-            library: library.manifest.clone(),
-            root: library.root.clone(),
+        CatalogSnapshot::new(
+            library.manifest.clone(),
+            library.root.clone(),
             snippets,
-            folders: Vec::new(),
-            tags: Vec::new(),
-        }
+            Vec::new(),
+            Vec::new(),
+        )
     }
 
     #[test]
@@ -685,6 +707,142 @@ mod tests {
             .unwrap_err();
         assert_eq!(error.kind, ErrorKind::NotFound);
         assert!(error.hint.is_none());
+    }
+
+    #[test]
+    fn parallel_scan_and_doctor_preserve_order_and_handle_many_packages() {
+        let temporary = tempfile::tempdir().unwrap();
+        let library = Library::init(&temporary.path().join("Parallel.sniplib"), None).unwrap();
+        let mut expected_titles = Vec::new();
+        for index in 0..24 {
+            let title = if index % 7 == 0 {
+                format!("Übersicht {index:02}")
+            } else if index % 2 == 0 {
+                format!("beta-{index:02}")
+            } else {
+                format!("Alpha-{index:02}")
+            };
+            let folder = if index % 3 == 0 {
+                Some("Work/Rust".to_owned())
+            } else if index % 3 == 1 {
+                Some("alpha/async".to_owned())
+            } else {
+                None
+            };
+            let created = crate::service::create_snippet(
+                &library,
+                &crate::service::CreateOptions {
+                    title: title.clone(),
+                    folder,
+                    language: "rust".to_owned(),
+                    content: format!("fn item_{index}() {{}}\n"),
+                    readme: (index % 4 == 0).then(|| format!("# {title}\n")),
+                    note: (index % 5 == 0).then(|| format!("note {index}\n")),
+                    ..crate::service::CreateOptions::default()
+                },
+            )
+            .unwrap();
+            expected_titles.push((created.folder, created.manifest.title, created.manifest.id));
+        }
+
+        let catalog = library.scan().unwrap();
+        assert_eq!(catalog.snippets.len(), 24);
+        expected_titles.sort_by(|left, right| {
+            left.0
+                .to_lowercase()
+                .cmp(&right.0.to_lowercase())
+                .then_with(|| left.1.to_lowercase().cmp(&right.1.to_lowercase()))
+                .then_with(|| left.2.cmp(&right.2))
+        });
+        let actual_titles = catalog
+            .snippets
+            .iter()
+            .map(|snippet| (snippet.folder.clone(), snippet.title.clone(), snippet.id))
+            .collect::<Vec<_>>();
+        assert_eq!(actual_titles, expected_titles);
+
+        let report = crate::service::doctor(&library, false);
+        assert!(report.ok, "errors: {:?}", report.errors);
+        assert_eq!(report.checked, 24);
+    }
+
+    #[test]
+    fn parallel_scan_ascii_path_and_deterministic_error() {
+        let temporary = tempfile::tempdir().unwrap();
+        let library = Library::init(&temporary.path().join("Ascii.sniplib"), None).unwrap();
+        let mut packages = Vec::new();
+        for index in 0..20 {
+            let created = crate::service::create_snippet(
+                &library,
+                &crate::service::CreateOptions {
+                    title: format!("Item-{:02}", 20 - index),
+                    folder: Some(if index % 2 == 0 { "Alpha" } else { "beta" }.to_owned()),
+                    language: "text".to_owned(),
+                    content: format!("body {index}\n"),
+                    ..crate::service::CreateOptions::default()
+                },
+            )
+            .unwrap();
+            packages.push(created.package_path);
+        }
+
+        let catalog = library.scan().unwrap();
+        assert_eq!(catalog.snippets.len(), 20);
+        // Verify sorted order by folder (case-insensitive) then title.
+        assert_eq!(catalog.snippets[0].folder, "Alpha");
+        assert_eq!(catalog.snippets[0].title, "Item-02");
+
+        // Break two packages and verify the lowest sorted path's error is reported deterministically.
+        packages.sort();
+        std::fs::write(packages[1].join("snippet.toml"), "broken = [").unwrap();
+        std::fs::write(packages[15].join("snippet.toml"), "broken = [").unwrap();
+        let error = library.scan().unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Validation);
+        assert!(
+            error.message.contains(&packages[1].display().to_string()),
+            "expected lowest-index package error {}, got {}",
+            packages[1].display(),
+            error.message
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn load_snippet_rejects_readme_symlink_and_non_regular_managed_files() {
+        use std::os::unix::fs::symlink;
+
+        let temporary = tempfile::tempdir().unwrap();
+        let library = Library::init(&temporary.path().join("Safe.sniplib"), None).unwrap();
+        let snippet = crate::service::create_snippet(
+            &library,
+            &crate::service::CreateOptions {
+                title: "Symlink test".to_owned(),
+                language: "text".to_owned(),
+                content: "hello\n".to_owned(),
+                ..crate::service::CreateOptions::default()
+            },
+        )
+        .unwrap();
+
+        // Directory masquerading as README.md must be rejected as non-regular.
+        let readme_path = snippet.package_path.join("README.md");
+        std::fs::create_dir(&readme_path).unwrap();
+        let error = library.load_snippet(&snippet.package_path).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Validation);
+        std::fs::remove_dir(&readme_path).unwrap();
+
+        // Symlinked README.md must be rejected.
+        symlink("/etc/hosts", &readme_path).unwrap();
+        let error = library.load_snippet(&snippet.package_path).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Validation);
+        std::fs::remove_file(&readme_path).unwrap();
+
+        // Directory masquerading as fragment file must be rejected.
+        let content_path = &snippet.loaded_fragments[0].absolute_path;
+        std::fs::remove_file(content_path).unwrap();
+        std::fs::create_dir(content_path).unwrap();
+        let error = library.load_snippet(&snippet.package_path).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Validation);
     }
 
     fn library() -> Library {

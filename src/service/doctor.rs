@@ -94,23 +94,29 @@ pub fn doctor(library: &Library, repair: bool) -> DoctorReport {
     }
     match collect_package_paths(&library.snippets_dir()) {
         Ok(paths) => {
-            let mut ids = HashSet::new();
+            let snippets_dir = library.snippets_dir();
+            let mut ids = HashSet::with_capacity(paths.len());
             // Slash paths of every package, relative to snippets/. Collected
             // from disk rather than from `snippet.folder` so that a package
             // whose metadata fails to load still contributes its directories,
             // and so the package name itself takes part in sibling checks.
             let mut tree = Vec::with_capacity(paths.len());
-            for path in paths {
+            let loaded = crate::parallel::map_parallel_infallible(&paths, |path| {
+                library.load_snippet(path).map(|snippet| {
+                    let manifest_path = path.join("snippet.toml");
+                    let metadata_error =
+                        validate_snippet_metadata(&snippet.manifest, &manifest_path).err();
+                    (snippet, metadata_error)
+                })
+            });
+            for (path, result) in paths.into_iter().zip(loaded) {
                 checked += 1;
-                if let Ok(relative) = path.strip_prefix(library.snippets_dir()) {
+                if let Ok(relative) = path.strip_prefix(&snippets_dir) {
                     tree.push(path_to_slashes(relative));
                 }
-                match library.load_snippet(&path) {
-                    Ok(snippet) => {
-                        let manifest_path = path.join("snippet.toml");
-                        if let Err(error) =
-                            validate_snippet_metadata(&snippet.manifest, &manifest_path)
-                        {
+                match result {
+                    Ok((snippet, metadata_error)) => {
+                        if let Some(error) = metadata_error {
                             errors.push(error.to_string());
                         }
                         if !ids.insert(snippet.id) {
@@ -129,7 +135,7 @@ pub fn doctor(library: &Library, repair: bool) -> DoctorReport {
                         {
                             warnings.push(format!(
                                 "{}: folder path is not portable across supported filesystems",
-                                library.snippets_dir().join(&snippet.folder).display()
+                                snippets_dir.join(&snippet.folder).display()
                             ));
                         }
                     }
@@ -140,12 +146,12 @@ pub fn doctor(library: &Library, repair: bool) -> DoctorReport {
             // does not make these validity requirements, so they are warnings
             // and an affected library stays fully usable on this machine.
             for collision in collisions(&tree) {
-                warnings.push(describe_collision(&library.snippets_dir(), &collision));
+                warnings.push(describe_collision(&snippets_dir, &collision));
             }
             for (relative, reason) in non_portable_paths(&tree) {
                 warnings.push(format!(
                     "{}: path component {reason}",
-                    library.snippets_dir().join(&relative).display()
+                    snippets_dir.join(&relative).display()
                 ));
             }
         }

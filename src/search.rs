@@ -221,7 +221,7 @@ impl SearchIndex for MemoryIndex {
             right
                 .score
                 .cmp(&left.score)
-                .then_with(|| left.title.to_lowercase().cmp(&right.title.to_lowercase()))
+                .then_with(|| crate::sort::cmp_ignore_case(&left.title, &right.title))
                 .then_with(|| left.line.cmp(&right.line))
         });
         if let Some(limit) = query.limit {
@@ -247,11 +247,7 @@ pub fn brief(
         let position = match hits.iter().position(|hit| hit.id == result.snippet_id) {
             Some(position) => position,
             None => {
-                let Some(snippet) = catalog
-                    .snippets
-                    .iter()
-                    .find(|snippet| snippet.id == result.snippet_id)
-                else {
+                let Some(snippet) = catalog.get(result.snippet_id) else {
                     continue;
                 };
                 let excerpt = result
@@ -284,11 +280,7 @@ pub fn brief(
         let Some(fragment_id) = result.fragment_id else {
             continue;
         };
-        let Some(snippet) = catalog
-            .snippets
-            .iter()
-            .find(|snippet| snippet.id == result.snippet_id)
-        else {
+        let Some(snippet) = catalog.get(result.snippet_id) else {
             continue;
         };
         let Some(index) = snippet

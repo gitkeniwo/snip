@@ -1,6 +1,7 @@
 use std::fs::{self, File};
-use std::io::Write;
-use std::path::Path;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 use tempfile::NamedTempFile;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -80,25 +81,47 @@ pub(crate) fn validate_schema(version: u32, path: &Path) -> Result<()> {
     Ok(())
 }
 
+pub(crate) struct ValidatedManifest {
+    pub(crate) tags: Vec<String>,
+    pub(crate) fragment_paths: Vec<(PathBuf, Option<PathBuf>)>,
+}
+
 pub(crate) fn validate_snippet_manifest(manifest: &SnippetManifest, path: &Path) -> Result<()> {
-    validate_schema(manifest.schema_version, path)?;
+    let package = path.parent().unwrap_or_else(|| Path::new("."));
+    validate_and_resolve_snippet_manifest(manifest, path, package).map(|_| ())
+}
+
+pub(crate) fn validate_and_resolve_snippet_manifest(
+    manifest: &SnippetManifest,
+    manifest_path: &Path,
+    package_path: &Path,
+) -> Result<ValidatedManifest> {
+    validate_schema(manifest.schema_version, manifest_path)?;
     if manifest.title.trim().is_empty() {
         return Err(SnipError::validation(format!(
             "{} has an empty title",
-            path.display()
+            manifest_path.display()
         )));
     }
     if manifest.fragments.is_empty() {
         return Err(SnipError::validation(format!(
             "{} must contain at least one fragment",
-            path.display()
+            manifest_path.display()
         )));
     }
-    normalize_tags(&manifest.tags)?;
+    let tags = normalize_tags(&manifest.tags)?;
+    let mut fragment_paths = Vec::with_capacity(manifest.fragments.len());
     for fragment in &manifest.fragments {
-        validate_fragment(fragment, path)?;
+        fragment_paths.push(validate_and_resolve_fragment(
+            fragment,
+            manifest_path,
+            package_path,
+        )?);
     }
-    Ok(())
+    Ok(ValidatedManifest {
+        tags,
+        fragment_paths,
+    })
 }
 
 /// Semantic checks added after schema v1 libraries already existed.
@@ -183,7 +206,11 @@ pub(crate) fn validate_rfc3339(value: &str, field: &str, path: &Path) -> Result<
     Ok(())
 }
 
-fn validate_fragment(fragment: &FragmentManifest, manifest_path: &Path) -> Result<()> {
+fn validate_and_resolve_fragment(
+    fragment: &FragmentManifest,
+    manifest_path: &Path,
+    package_path: &Path,
+) -> Result<(PathBuf, Option<PathBuf>)> {
     if fragment.title.trim().is_empty() {
         return Err(SnipError::validation(format!(
             "{} has a fragment with an empty title",
@@ -196,30 +223,61 @@ fn validate_fragment(fragment: &FragmentManifest, manifest_path: &Path) -> Resul
             manifest_path.display()
         )));
     }
-    let package = manifest_path.parent().unwrap_or_else(|| Path::new("."));
-    resolve_managed_path(package, &fragment.file)?;
-    if let Some(note) = &fragment.note {
-        resolve_managed_path(package, note)?;
-    }
-    Ok(())
+    let content_path = resolve_managed_path(package_path, &fragment.file)?;
+    let note_path = fragment
+        .note
+        .as_deref()
+        .map(|note| resolve_managed_path(package_path, note))
+        .transpose()?;
+    Ok((content_path, note_path))
 }
 
-pub(crate) fn read_safe_file(package: &Path, path: &Path) -> Result<Vec<u8>> {
-    reject_symlink(path)?;
-    let canonical_package = fs::canonicalize(package).map_err(|error| {
-        SnipError::validation(format!("cannot resolve {}: {error}", package.display()))
+/// Reads a regular file and its modification time using a single `open` + `fstat`.
+///
+/// Callers must have already verified that no symlinks exist anywhere under the
+/// containing package tree (via `reject_symlinks_recursive`) and that `path` is
+/// a lexically safe relative path inside the package.
+pub(crate) fn read_regular_file_with_mtime(path: &Path) -> Result<(Vec<u8>, Option<SystemTime>)> {
+    let mut file = File::open(path).map_err(|error| {
+        SnipError::validation(format!("cannot read {}: {error}", path.display()))
     })?;
-    let canonical_path = fs::canonicalize(path).map_err(|error| {
-        SnipError::validation(format!("cannot resolve {}: {error}", path.display()))
+    read_opened_regular_file(path, &mut file)
+}
+
+/// Optional variant of [`read_regular_file_with_mtime`] that returns `Ok(None)`
+/// on `NotFound` without a separate `exists()` syscall.
+pub(crate) fn read_optional_regular_file_with_mtime(
+    path: &Path,
+) -> Result<Option<(Vec<u8>, Option<SystemTime>)>> {
+    let mut file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(SnipError::validation(format!(
+                "cannot read {}: {error}",
+                path.display()
+            )));
+        }
+    };
+    read_opened_regular_file(path, &mut file).map(Some)
+}
+
+fn read_opened_regular_file(path: &Path, file: &mut File) -> Result<(Vec<u8>, Option<SystemTime>)> {
+    let metadata = file.metadata().map_err(|error| {
+        SnipError::validation(format!("cannot inspect {}: {error}", path.display()))
     })?;
-    if !canonical_path.starts_with(&canonical_package) {
+    if !metadata.is_file() {
         return Err(SnipError::validation(format!(
-            "managed file escapes snippet package: {}",
+            "managed file is not a regular file: {}",
             path.display()
         )));
     }
-    fs::read(path)
-        .map_err(|error| SnipError::validation(format!("cannot read {}: {error}", path.display())))
+    let capacity = usize::try_from(metadata.len()).unwrap_or(0);
+    let mut bytes = Vec::with_capacity(capacity.saturating_add(1));
+    file.read_to_end(&mut bytes).map_err(|error| {
+        SnipError::validation(format!("cannot read {}: {error}", path.display()))
+    })?;
+    Ok((bytes, metadata.modified().ok()))
 }
 
 pub(crate) fn reject_symlink(path: &Path) -> Result<()> {

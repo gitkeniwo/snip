@@ -189,10 +189,7 @@ impl App {
 
     pub fn selected_snippet(&self) -> Option<&Snippet> {
         let id = self.selected_id?;
-        self.catalog
-            .snippets
-            .iter()
-            .find(|snippet| snippet.id == id)
+        self.catalog.get(id)
     }
 
     pub fn set_status(&mut self, text: impl Into<String>, level: StatusLevel) {
@@ -724,9 +721,10 @@ impl App {
             let mut rows = best.into_values().collect::<Vec<_>>();
             rows.sort_by(|left, right| {
                 right.score.cmp(&left.score).then_with(|| {
-                    self.title_for(left.snippet_id)
-                        .to_lowercase()
-                        .cmp(&self.title_for(right.snippet_id).to_lowercase())
+                    crate::sort::cmp_ignore_case(
+                        self.title_for(left.snippet_id),
+                        self.title_for(right.snippet_id),
+                    )
                 })
             });
             rows
@@ -777,9 +775,7 @@ impl App {
 
     pub(super) fn title_for(&self, id: Uuid) -> &str {
         self.catalog
-            .snippets
-            .iter()
-            .find(|snippet| snippet.id == id)
+            .get(id)
             .map_or("", |snippet| snippet.title.as_str())
     }
 

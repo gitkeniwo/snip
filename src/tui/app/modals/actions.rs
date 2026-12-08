@@ -341,12 +341,7 @@ impl App {
                 return Ok((Vec::new(), String::new()));
             }
             ModalAction::GistPushPublic { id } => {
-                let snippet = self
-                    .catalog
-                    .snippets
-                    .iter()
-                    .find(|snippet| snippet.id == id)
-                    .cloned();
+                let snippet = self.catalog.get(id).cloned();
                 if let Some(snippet) = snippet {
                     self.spawn_push(&snippet, true);
                 }

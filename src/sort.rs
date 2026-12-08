@@ -44,11 +44,23 @@ impl SortMode {
             .cmp(&(!right.pinned))
             .then_with(|| match self {
                 Self::Modified => compare_optional_desc(&left.modified_at, &right.modified_at),
-                Self::Title => left.title.to_lowercase().cmp(&right.title.to_lowercase()),
+                Self::Title => cmp_ignore_case(&left.title, &right.title),
                 // `created_at` is emitted in RFC3339 UTC form by snip, so lexical ordering is
                 // chronological. Imported snippets with mixed offsets may differ slightly.
                 Self::Created => right.created_at.cmp(&left.created_at),
             })
+    }
+}
+
+/// Case-insensitive string ordering matching `.to_lowercase().cmp(...)`
+/// without heap allocations when both inputs are ASCII.
+pub(crate) fn cmp_ignore_case(left: &str, right: &str) -> Ordering {
+    if left.is_ascii() && right.is_ascii() {
+        left.bytes()
+            .map(|byte| byte.to_ascii_lowercase())
+            .cmp(right.bytes().map(|byte| byte.to_ascii_lowercase()))
+    } else {
+        left.to_lowercase().cmp(&right.to_lowercase())
     }
 }
 
@@ -64,7 +76,7 @@ fn compare_optional_desc(left: &Option<String>, right: &Option<String>) -> Order
 
 #[cfg(test)]
 mod tests {
-    use super::SortMode;
+    use super::{SortMode, cmp_ignore_case};
 
     #[test]
     fn default_and_cycle_prefer_recently_modified_snippets() {
@@ -72,5 +84,23 @@ mod tests {
         assert_eq!(SortMode::Modified.next(), SortMode::Created);
         assert_eq!(SortMode::Created.next(), SortMode::Title);
         assert_eq!(SortMode::Title.next(), SortMode::Modified);
+    }
+
+    #[test]
+    fn cmp_ignore_case_matches_unicode_lowercase_ordering() {
+        let samples = [
+            "", "a", "A", "ab", "ABC", "alpha", "Beta", "j",
+            "\u{0130}", // Turkish capital I with dot above -> "i\u{307}"
+            "ä", "Ä", "Z", "图床",
+        ];
+        for left in samples {
+            for right in samples {
+                assert_eq!(
+                    cmp_ignore_case(left, right),
+                    left.to_lowercase().cmp(&right.to_lowercase()),
+                    "left={left:?} right={right:?}"
+                );
+            }
+        }
     }
 }

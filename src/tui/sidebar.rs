@@ -228,8 +228,8 @@ mod tests {
     }
 
     fn catalog(snippets: Vec<Snippet>) -> CatalogSnapshot {
-        CatalogSnapshot {
-            library: LibraryManifest {
+        CatalogSnapshot::new(
+            LibraryManifest {
                 format: "snip-library".to_owned(),
                 schema_version: 1,
                 id: Uuid::new_v4(),
@@ -237,11 +237,11 @@ mod tests {
                 created_at: "2026-01-01T00:00:00Z".to_owned(),
                 extra: toml::Table::new(),
             },
-            root: PathBuf::new(),
+            PathBuf::new(),
             snippets,
-            folders: vec!["Code/Rust".to_owned()],
-            tags: vec![],
-        }
+            vec!["Code/Rust".to_owned()],
+            vec![],
+        )
     }
 
     fn app_with_folder() -> (tempfile::TempDir, App) {

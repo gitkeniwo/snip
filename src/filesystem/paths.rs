@@ -12,8 +12,18 @@ pub fn now_rfc3339() -> Result<String> {
 }
 
 pub fn normalize_tags(tags: &[String]) -> Result<Vec<String>> {
-    let mut seen = HashSet::new();
-    let mut normalized = Vec::new();
+    if tags.is_empty() {
+        return Ok(Vec::new());
+    }
+    if let [raw] = tags {
+        let tag = raw.trim();
+        if tag.is_empty() {
+            return Err(SnipError::validation("tags cannot be empty"));
+        }
+        return Ok(vec![tag.to_owned()]);
+    }
+    let mut seen = HashSet::with_capacity(tags.len());
+    let mut normalized = Vec::with_capacity(tags.len());
     for raw in tags {
         let tag = raw.trim();
         if tag.is_empty() {
