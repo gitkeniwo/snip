@@ -7,7 +7,7 @@ use snip::config::{AppConfig, PreviewRenderSetting};
 use snip::domain::{CatalogSnapshot, FolderFilter, Snippet, folder_label, timestamp_seconds};
 use snip::error::{Result, SnipError};
 use snip::render::{RenderMode, preview};
-use snip::search::{self, MemoryIndex, SearchIndex, SearchQuery};
+use snip::search::{MemoryIndex, SearchIndex, SearchQuery};
 use snip::service::trash_entries;
 use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
@@ -96,9 +96,8 @@ pub fn command_search(library: &Library, args: &SearchArgs, output: OutputMode) 
         .fields(&args.fields)
         .context_lines(args.context)
         .limit(if args.brief { None } else { args.limit });
-    let results = index.search(&query);
     if args.brief {
-        let brief = search::brief(results, index.catalog(), args.limit);
+        let brief = index.search_brief(&query, args.limit);
         match output {
             OutputMode::Human => {
                 for hit in &brief.results {
@@ -138,6 +137,7 @@ pub fn command_search(library: &Library, args: &SearchArgs, output: OutputMode) 
         }
         return Ok(());
     }
+    let results = index.search(&query);
     if output == OutputMode::Human {
         for result in results {
             let location = result
