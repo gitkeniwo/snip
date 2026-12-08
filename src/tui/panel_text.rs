@@ -16,7 +16,9 @@ pub fn title_line(name: &str, theme: TuiTheme) -> Line<'static> {
 }
 
 pub fn section(label: &str, width: usize, theme: TuiTheme) -> Line<'static> {
-    let prefix = "── ";
+    // Two cells, so the label starts in the same column as the indented
+    // key/value and checkbox rows beneath it.
+    let prefix = "─ ";
     let suffix_width =
         width.saturating_sub(text_width(prefix) as usize + text_width(label) as usize + 1);
     Line::from(vec![
@@ -41,4 +43,28 @@ pub fn key_value(key: &str, value: String, width: usize, theme: TuiTheme) -> Lin
         Span::styled(key, Style::default().fg(theme.muted)),
         Span::styled(value, Style::default().fg(theme.bar_fg)),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn column_of(line: &Line<'_>, needle: &str) -> usize {
+        let text = line
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect::<String>();
+        let byte = text.find(needle).unwrap();
+        text_width(&text[..byte]) as usize
+    }
+
+    #[test]
+    fn section_labels_align_with_the_rows_beneath_them() {
+        let theme = TuiTheme::default_for(crate::theme::Appearance::Dark);
+        let heading = section("WORKTREE", 54, theme);
+        let row = key_value("branch", "main".to_owned(), 54, theme);
+        assert_eq!(column_of(&heading, "WORKTREE"), column_of(&row, "branch"));
+        assert_eq!(heading.width(), 54);
+    }
 }
