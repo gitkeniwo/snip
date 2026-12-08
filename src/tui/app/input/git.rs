@@ -5,18 +5,57 @@ use super::super::super::state::StatusLevel;
 use super::super::types::{App, Effect};
 
 impl App {
-    pub(in super::super) fn git_effect(&mut self, action: GitAction) -> Vec<Effect> {
-        if self.git.push_in_flight || self.git.pull_in_flight || self.git.fetch_in_flight {
+    fn refuse_busy_git(&mut self) -> bool {
+        if self.git.push_in_flight
+            || self.git.pull_in_flight
+            || self.git.fetch_in_flight
+            || self.git.auto_commit_in_flight
+        {
             self.set_status(
                 if self.git.push_in_flight {
                     "a background push is running"
                 } else if self.git.pull_in_flight {
                     "a background pull is running"
-                } else {
+                } else if self.git.fetch_in_flight {
                     "a background fetch is running"
+                } else {
+                    "an automatic commit is running"
                 },
                 StatusLevel::Error,
             );
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn has_blocking_background_task(&self) -> bool {
+        self.git.push_in_flight
+            || self.git.pull_in_flight
+            || self.git.fetch_in_flight
+            || self.git.auto_commit_in_flight
+            || self.gist.in_flight
+            || (self.git.backup_on_quit && self.git.probe_in_flight)
+    }
+
+    pub(crate) fn blocking_quit_message(&self) -> &'static str {
+        if self.gist.in_flight {
+            "finishing gist operation…"
+        } else if self.git.push_in_flight {
+            "finishing background push…"
+        } else if self.git.pull_in_flight {
+            "finishing background pull…"
+        } else if self.git.fetch_in_flight {
+            "finishing background fetch…"
+        } else if self.git.auto_commit_in_flight {
+            "finishing automatic commit…"
+        } else {
+            "finishing Git check…"
+        }
+    }
+
+    pub(in super::super) fn git_effect(&mut self, action: GitAction) -> Vec<Effect> {
+        if self.refuse_busy_git() {
             return Vec::new();
         }
         let refusal =
@@ -76,24 +115,9 @@ impl App {
     }
 
     pub(in super::super) fn request_quit(&mut self) -> Vec<Effect> {
-        if self.git.push_in_flight
-            || self.git.pull_in_flight
-            || self.git.fetch_in_flight
-            || self.gist.in_flight
-        {
+        if self.has_blocking_background_task() {
             self.pending_quit = true;
-            self.set_status(
-                if self.gist.in_flight {
-                    "finishing gist operation…"
-                } else if self.git.push_in_flight {
-                    "finishing background push…"
-                } else if self.git.pull_in_flight {
-                    "finishing background pull…"
-                } else {
-                    "finishing background fetch…"
-                },
-                StatusLevel::Info,
-            );
+            self.set_status(self.blocking_quit_message(), StatusLevel::Info);
             return Vec::new();
         }
         if self.git.backup_on_quit {
@@ -143,17 +167,7 @@ impl App {
     }
 
     pub(in super::super) fn open_git_message(&mut self) {
-        if self.git.push_in_flight || self.git.pull_in_flight || self.git.fetch_in_flight {
-            self.set_status(
-                if self.git.push_in_flight {
-                    "a background push is running"
-                } else if self.git.pull_in_flight {
-                    "a background pull is running"
-                } else {
-                    "a background fetch is running"
-                },
-                StatusLevel::Error,
-            );
+        if self.refuse_busy_git() {
             return;
         }
         let Some(status) = self.git.status.as_ref() else {

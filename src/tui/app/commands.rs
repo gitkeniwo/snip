@@ -382,13 +382,13 @@ pub(crate) fn git_toggle_console(app: &mut App) -> Vec<Effect> {
     app.trash.open = false;
     app.gist.open = false;
     app.git.open = true;
-    app.refresh_git();
+    app.refresh_git_async_or_sync();
     Vec::new()
 }
 effect!(git_message, app => app.open_git_message());
 effect!(git_fetch, app => app.spawn_fetch());
 effect!(git_pull, app => app.git_effect(crate::git::GitAction::Pull));
-effect!(git_refresh, app => app.refresh_git());
+effect!(git_refresh, app => app.refresh_git_async_or_sync());
 effect!(git_auto_push, app => app.toggle_auto_push());
 effect!(git_auto_pull, app => app.toggle_auto_pull());
 effect!(git_backup_on_quit, app => app.toggle_backup_on_quit());

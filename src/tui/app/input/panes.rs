@@ -124,14 +124,12 @@ impl App {
             false,
         );
         match result {
-            Ok(_) => match self.rescan() {
-                Ok(()) => {
-                    self.preview_target = PreviewTarget::Fragment(grab.current);
-                    self.fragment_grab = None;
-                    self.set_status("fragment moved", StatusLevel::Info);
-                }
-                Err(error) => self.set_status(error.to_string(), StatusLevel::Error),
-            },
+            Ok((updated, _)) => {
+                self.apply_snippet_update(updated);
+                self.preview_target = PreviewTarget::Fragment(grab.current);
+                self.fragment_grab = None;
+                self.set_status("fragment moved", StatusLevel::Info);
+            }
             Err(error) => self.set_status(error.to_string(), StatusLevel::Error),
         }
     }

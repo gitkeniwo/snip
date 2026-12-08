@@ -37,6 +37,31 @@ fn tui_config_with_cli_override(mut config: AppConfig, simplified_ui: Option<boo
     config
 }
 
+#[cfg(feature = "tui")]
+fn resolve_tui_config(
+    config: AppConfig,
+    onboarded: bool,
+    simplified_ui: Option<bool>,
+) -> Result<AppConfig> {
+    let config = if onboarded {
+        AppConfig::load()?
+    } else {
+        config
+    };
+    Ok(tui_config_with_cli_override(config, simplified_ui))
+}
+
+#[cfg(feature = "tui")]
+fn run_tui(
+    library: Library,
+    config: AppConfig,
+    onboarded: bool,
+    simplified_ui: Option<bool>,
+) -> Result<()> {
+    let config = resolve_tui_config(config, onboarded, simplified_ui)?;
+    snip::tui::run(library, &config)
+}
+
 pub fn run(cli: &Cli) -> Result<()> {
     if let Some(Command::Completion(args)) = &cli.command {
         return config::command_completion(args);
@@ -61,9 +86,9 @@ pub fn run(cli: &Cli) -> Result<()> {
         #[cfg(feature = "tui")]
         {
             if io::stdin().is_terminal() && io::stdout().is_terminal() {
-                let library = open_library_or_onboard(cli, &config, output, color, true)?;
-                let config = tui_config_with_cli_override(AppConfig::load()?, cli.simplified_ui);
-                return snip::tui::run(library, &config);
+                let (library, onboarded) =
+                    open_library_or_onboard(cli, &config, output, color, true)?;
+                return run_tui(library, config, onboarded, cli.simplified_ui);
             }
         }
         return Err(SnipError::usage(
@@ -91,13 +116,10 @@ pub fn run(cli: &Cli) -> Result<()> {
     let allow_wizard = matches!(command, Command::Tui);
     #[cfg(not(feature = "tui"))]
     let allow_wizard = false;
-    let library = open_library_or_onboard(cli, &config, output, color, allow_wizard)?;
+    let (library, _onboarded) = open_library_or_onboard(cli, &config, output, color, allow_wizard)?;
     match command {
         #[cfg(feature = "tui")]
-        Command::Tui => {
-            let config = tui_config_with_cli_override(AppConfig::load()?, cli.simplified_ui);
-            snip::tui::run(library, &config)
-        }
+        Command::Tui => run_tui(library, config, _onboarded, cli.simplified_ui),
         Command::Info => query::command_info(&library, output),
         Command::List(args) => query::command_list(&library, args, output),
         Command::Open(args) => query::command_open(&library, args, output, &config),
@@ -204,9 +226,9 @@ fn open_library_or_onboard(
     output: OutputMode,
     color: crate::cli::ColorMode,
     allow_wizard: bool,
-) -> Result<Library> {
+) -> Result<(Library, bool)> {
     match Library::discover(cli.library.as_deref(), config.default_library.as_deref()) {
-        Ok(path) => Library::open(&path),
+        Ok(path) => Ok((Library::open(&path)?, false)),
         Err(error)
             if allow_wizard
                 && error.kind == ErrorKind::NoLibrary
@@ -216,7 +238,7 @@ fn open_library_or_onboard(
             match outcome {
                 Some(outcome) => {
                     println!("  opening snip…\n");
-                    Ok(outcome.library)
+                    Ok((outcome.library, true))
                 }
                 None => Err(error),
             }
@@ -227,8 +249,19 @@ fn open_library_or_onboard(
 
 #[cfg(all(test, feature = "tui"))]
 mod tests {
-    use super::tui_config_with_cli_override;
+    use super::{resolve_tui_config, tui_config_with_cli_override};
     use snip::config::{AppConfig, TuiConfig};
+
+    #[test]
+    fn resolve_tui_config_reuses_loaded_config_without_onboarding() {
+        let configured = AppConfig {
+            default_language: Some("rust".to_owned()),
+            ..AppConfig::default()
+        };
+        let resolved = resolve_tui_config(configured, false, Some(true)).unwrap();
+        assert_eq!(resolved.default_language.as_deref(), Some("rust"));
+        assert!(resolved.tui.unwrap().simplified_ui);
+    }
 
     #[test]
     fn simplified_ui_cli_override_takes_precedence_over_config() {

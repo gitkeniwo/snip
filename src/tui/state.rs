@@ -178,4 +178,9 @@ impl StatusMessage {
     pub fn expired(&self) -> bool {
         Instant::now() >= self.expires_at
     }
+
+    #[cfg(test)]
+    pub(crate) fn expire_now(&mut self) {
+        self.expires_at = Instant::now() - Duration::from_secs(1);
+    }
 }

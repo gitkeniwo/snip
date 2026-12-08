@@ -19,7 +19,7 @@ impl App {
                 ..EditOptions::default()
             },
         );
-        self.finish_direct_mutation(result.map(|_| "pin updated"));
+        self.finish_snippet_mutation(result.map(|(updated, _)| updated));
     }
 
     pub(in super::super) fn toggle_lock(&mut self) {
@@ -35,15 +35,15 @@ impl App {
                 ..EditOptions::default()
             },
         );
-        self.finish_direct_mutation(result.map(|_| "lock updated"));
+        self.finish_snippet_mutation(result.map(|(updated, _)| updated));
     }
 
-    pub(in super::super) fn finish_direct_mutation<T>(&mut self, result: Result<T>) {
+    fn finish_snippet_mutation(&mut self, result: Result<Snippet>) {
         match result {
-            Ok(_) => match self.rescan() {
-                Ok(()) => self.set_status("snippet updated", StatusLevel::Info),
-                Err(error) => self.set_status(error.to_string(), StatusLevel::Error),
-            },
+            Ok(updated) => {
+                self.apply_snippet_update(updated);
+                self.set_status("snippet updated", StatusLevel::Info);
+            }
             Err(error) => self.set_status(error.to_string(), StatusLevel::Error),
         }
     }

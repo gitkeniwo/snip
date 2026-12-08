@@ -8,8 +8,10 @@ pub mod validate;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-#[cfg(target_os = "macos")]
-use std::process::Command;
+#[cfg(any(target_os = "macos", test))]
+use std::sync::{Mutex, OnceLock};
+#[cfg(any(target_os = "macos", test))]
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
@@ -509,20 +511,7 @@ pub fn resolve_appearance(setting: TuiThemeSetting, environment: Option<&str>) -
     }
     #[cfg(target_os = "macos")]
     {
-        if Command::new("defaults")
-            .args(["read", "-g", "AppleInterfaceStyle"])
-            .output()
-            .is_ok_and(|output| {
-                output.status.success()
-                    && String::from_utf8_lossy(&output.stdout)
-                        .trim()
-                        .eq_ignore_ascii_case("dark")
-            })
-        {
-            Appearance::Dark
-        } else {
-            Appearance::Light
-        }
+        macos_appearance()
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -542,6 +531,63 @@ pub fn resolve_appearance(setting: TuiThemeSetting, environment: Option<&str>) -
         }
         Appearance::Dark
     }
+}
+
+#[cfg(any(target_os = "macos", test))]
+type AppearanceCacheEntry = (PathBuf, Option<SystemTime>, u64, Appearance);
+
+#[cfg(target_os = "macos")]
+fn macos_appearance() -> Appearance {
+    static MACOS_APPEARANCE_CACHE: OnceLock<Mutex<Option<AppearanceCacheEntry>>> = OnceLock::new();
+    let Some(home) = std::env::var_os("HOME").filter(|value| !value.is_empty()) else {
+        return Appearance::Light;
+    };
+    let plist_path = PathBuf::from(home).join("Library/Preferences/.GlobalPreferences.plist");
+    let cache = MACOS_APPEARANCE_CACHE.get_or_init(|| Mutex::new(None));
+    macos_appearance_from_plist(&plist_path, cache)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn macos_appearance_from_plist(
+    plist_path: &Path,
+    cache: &Mutex<Option<AppearanceCacheEntry>>,
+) -> Appearance {
+    let Ok(metadata) = fs::metadata(plist_path) else {
+        return Appearance::Light;
+    };
+    let modified = metadata.modified().ok();
+    let len = metadata.len();
+    {
+        let guard = cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((cached_path, cached_modified, cached_len, cached_appearance)) = guard.as_ref()
+            && cached_path == plist_path
+            && modified.is_some()
+            && *cached_modified == modified
+            && *cached_len == len
+        {
+            return *cached_appearance;
+        }
+    }
+    let Ok(value) = plist::Value::from_file(plist_path) else {
+        return Appearance::Light;
+    };
+    let appearance = if value
+        .as_dictionary()
+        .and_then(|dictionary| dictionary.get("AppleInterfaceStyle"))
+        .and_then(plist::Value::as_string)
+        .is_some_and(|style| style.eq_ignore_ascii_case("dark"))
+    {
+        Appearance::Dark
+    } else {
+        Appearance::Light
+    };
+    let mut guard = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    *guard = Some((plist_path.to_path_buf(), modified, len, appearance));
+    appearance
 }
 
 pub fn resolve(config: &TuiConfig) -> (Theme, Vec<String>) {
@@ -906,6 +952,63 @@ mod tests {
             warnings
                 .iter()
                 .any(|warning| warning.contains("unknown theme"))
+        );
+    }
+
+    #[test]
+    fn macos_appearance_plist_parses_xml_binary_missing_and_caches_by_mtime_and_len() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Mutex::new(None);
+        let missing = dir.path().join("missing.plist");
+        assert_eq!(
+            macos_appearance_from_plist(&missing, &cache),
+            Appearance::Light
+        );
+
+        let plist_path = dir.path().join(".GlobalPreferences.plist");
+        let mut dark_dict = plist::Dictionary::new();
+        dark_dict.insert(
+            "AppleInterfaceStyle".to_owned(),
+            plist::Value::String("Dark".to_owned()),
+        );
+        let dark_value = plist::Value::Dictionary(dark_dict);
+        dark_value.to_file_binary(&plist_path).unwrap();
+        assert_eq!(
+            macos_appearance_from_plist(&plist_path, &cache),
+            Appearance::Dark
+        );
+
+        // Cache hit: overwrite with identical length and timestamp; invalid bytes
+        // are not re-read because `(mtime, len)` matches the cache.
+        let metadata = fs::metadata(&plist_path).unwrap();
+        let mtime = metadata.modified().unwrap();
+        let len = metadata.len() as usize;
+        fs::write(&plist_path, vec![b'x'; len]).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&plist_path)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+        assert_eq!(
+            macos_appearance_from_plist(&plist_path, &cache),
+            Appearance::Dark
+        );
+
+        // Cache miss when plist changes (XML without AppleInterfaceStyle -> Light)
+        let light_dict = plist::Dictionary::new();
+        plist::Value::Dictionary(light_dict)
+            .to_file_xml(&plist_path)
+            .unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&plist_path)
+            .unwrap()
+            .set_modified(mtime + std::time::Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(
+            macos_appearance_from_plist(&plist_path, &cache),
+            Appearance::Light
         );
     }
 }
