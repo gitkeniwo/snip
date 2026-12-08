@@ -9,7 +9,7 @@ snip\-trash \- manage the soft\-deletion lifecycle
 \fBsnip restore\fR [\fB\-\-folder\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fISELECTOR\fR> 
 \fBsnip purge\fR [\fB\-\-yes\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fISELECTOR\fR> 
 .SH "DESCRIPTION"
-Manage soft\-deleted snippets. delete moves a snippet package into the library trash and records its original path. trash lists entries and their entry_id. restore moves an entry back, optionally to another folder. purge permanently removes an entry and requires \-\-yes.
+Manage soft\-deleted snippets. delete moves a snippet package into the library trash and records its original path. trash lists entries and their entry_id. restore moves an entry back, optionally to another folder. purge permanently removes an entry; it never prompts, so \-\-yes is required.
 .PP
 restore and purge select a trash entry by entry_id, not by the snippet UUID. A restore fails with conflict when the destination is occupied. Purge is irreversible.
 .PP
@@ -49,7 +49,7 @@ Trash entry ID or unique prefix
 Permanently remove a trash entry
 .TP
 \fB\-\-yes\fR
-Confirm permanent deletion without an interactive prompt
+Confirm permanent deletion. Required: purge never prompts
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help

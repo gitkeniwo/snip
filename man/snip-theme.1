@@ -20,7 +20,7 @@ export copies a theme into the user theme directory for editing. import converts
 Global options are described in snip(1).
 .SH "COMMANDS"
 .SS "snip theme"
-List, inspect, and switch TUI color themes
+List, select, validate, and customize TUI color themes
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help
@@ -123,15 +123,15 @@ List dark themes and inspect one as JSON:
 .RS 4
 .nf
 snip theme list \-\-appearance dark
-snip \-\-output json theme show dracula
+snip \-\-output json theme show dark\-dracula
 .fi
 .RE
 .PP
 Export a theme for editing and validate the result:
 .RS 4
 .nf
-snip theme export dracula \-\-as dracula\-custom
-snip theme check dracula\-custom
+snip theme export dark\-dracula \-\-as dark\-dracula\-custom
+snip theme check dark\-dracula\-custom
 .fi
 .RE
 .SH "SEE ALSO"

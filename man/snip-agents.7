@@ -10,17 +10,17 @@ snip exposes deterministic JSON and JSONL output, stable exit codes, UUID select
 .PP
 Stable codes are io_error exit 1, usage_error exit 2, no_library or not_found exit 3, conflict exit 4, and validation_error exit 5.
 .SH "SELECTORS"
-Prefer the UUID returned by list, search, or show. A package path relative to snippets and an exact case\-sensitive title are also accepted. UUID prefixes require at least eight hexadecimal digits. Ambiguous titles are conflicts rather than guesses.
+Prefer the UUID returned by list, search, or show. A package path relative to snippets and an exact case\-sensitive title are also accepted. UUID prefixes require at least eight hexadecimal digits. An ambiguous title is not_found (exit 3), never a guess; its hint lists the candidate package paths.
 .PP
 Fragments use a 1\-based index or fragment UUID prefix. A citation such as 937caecb#2 combines a snippet prefix with a fragment selector; every list, show, and search row carries a ready\-made citation field. Trash restore and purge use entry_id, not snippet_id.
 .SH "READ CONTRACTS"
-list emits summaries with id, title, folder, tags, fragment count, pinned, locked, timestamps, fingerprint, and path. folder is an empty string for Uncategorized.
+list emits summaries with id, citation, title, folder, tags, fragment count, pinned, locked, timestamps, fingerprint, and path. folder is an empty string for Uncategorized.
 .PP
-search emits one row per matching line with snippet_id, title, folder, fingerprint, field, optional fragment metadata, line, excerpt, optional context arrays, and score. field is title, tag, readme, content, or note.
+search emits one row per matching line with snippet_id, citation, title, folder, fingerprint, field, optional fragment metadata, line, excerpt, optional context arrays, and score. field is title, tag, readme, content, or note.
 .PP
-search \-\-brief emits an object with total, the number of matching snippets before \-\-limit, and results, one row per snippet with id, title, folder, tags, languages, fragments, bytes, fingerprint (16\-character prefix), modified_at, fields, matched_fragments (1\-based index and up to five line numbers), and excerpt when it differs from title. modified_at has whole\-second precision. In JSONL mode only the rows are emitted. bytes is what a complete read of the snippet costs in text, which is how an agent chooses between show and a fragment or line\-range read. list \-\-brief emits id, title, folder, tags, fragments, bytes, fingerprint, and modified_at.
+search \-\-brief emits an object with total, the number of matching snippets before \-\-limit, and results, one row per snippet with id, citation, title, folder, tags, languages, fragments, bytes, fingerprint (16\-character prefix), modified_at, fields, matched_fragments (1\-based index and up to five line numbers), and excerpt when it differs from title. modified_at has whole\-second precision. In JSONL mode only the rows are emitted. bytes is what a complete read of the snippet costs in text, which is how an agent chooses between show and a fragment or line\-range read. list \-\-brief emits id, citation, title, folder, tags, fragments, bytes, fingerprint, and modified_at.
 .PP
-show \-\-outline and show \-\-max\-bytes emit a budgeted view: snippet metadata, readme_bytes, and a fragments array of index, id, title, language, bytes, lines, has_note, truncated, and, only when text fits, content and note. Top\-level truncated and omitted_bytes report what was left out. A truncated read is not the content: read the remainder before quoting or editing it. Brief search/list and budgeted show use compact one\-line JSON in JSON mode; JSONL and human output are unchanged.
+show \-\-outline and show \-\-max\-bytes emit a budgeted view: snippet metadata, readme_bytes, and a fragments array of index, id, title, language, bytes, lines, has_note, truncated, and, only when text fits, content and note. Top\-level truncated and omitted_bytes report what was left out. A truncated read is not the content: read the remainder before quoting or editing it. In JSON mode, brief search/list and budgeted show print compact one\-line JSON.
 .PP
 show emits a complete snippet, including package_path, optional readme, fingerprint, and loaded_fragments. Each loaded fragment contains id, title, language, relative file, content, optional note_content, and absolute_path. cat is preferable when only raw fragment bytes are needed.
 .SH "WRITE CONTRACT"
@@ -62,9 +62,9 @@ snip \-\-output json search deploy \-\-field title \-\-field tag \-\-limit 10
 .fi
 .RE
 .SH "SAFETY"
-Use \-\-force only with explicit authority to overwrite. delete is reversible; purge and remote gist deletion are not. Public or replacement gist publication changes external state. For bulk direct filesystem writes, ensure no TUI is open and run snip doctor afterward.
+Use \-\-force only with explicit authority to overwrite. delete is reversible; purge and gist delete are not. gist push \-\-public and \-\-new publish to GitHub, and visibility cannot be changed afterwards. For bulk direct filesystem writes, ensure no TUI is open and run snip doctor afterward.
 .PP
-Before multi\-step writes, retain the newest fingerprint. Treat locked snippets and unknown fields as ownership boundaries. Never parse human tables or scrape package directory names for identity.
+Across multi\-step writes, carry the newest fingerprint forward. Leave locked snippets and unknown TOML fields alone unless told otherwise. Never parse human tables or scrape package directory names for identity.
 .SH "SEE ALSO"
 .BR snip (1),
 .BR snip\-query (1),

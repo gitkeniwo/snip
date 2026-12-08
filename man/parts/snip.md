@@ -2,7 +2,7 @@
     snip [OPTIONS] <SELECTOR>
 
 %%DESCRIPTION
-snip stores code snippets as ordinary files in a .sniplib directory. It provides a scriptable command-line interface and an optional interactive terminal browser while keeping the filesystem as the source of truth.
+snip stores code snippets as ordinary files in a .sniplib directory. It provides a scriptable command-line interface and an optional interactive terminal browser; the files are the only copy of the data.
 
 Library resolution follows this order: --library, SNIP_LIBRARY, the nearest ancestor containing snip.toml, then default_library from the user configuration. Commands that need a library fail instead of silently creating one.
 
@@ -30,7 +30,7 @@ SNIP_GH_BIN overrides the gh executable used by gist commands.
 
 SNIP_CLIPBOARD selects the clipboard strategy: system uses only the local system clipboard, osc52 writes only through the OSC 52 terminal escape, and auto (the default) prefers OSC 52 over SSH and the system clipboard otherwise.
 
-EDITOR and VISUAL select the external text editor. PAGER selects the preview pager. NO_COLOR disables color when color policy is auto.
+VISUAL, then EDITOR, select the external text editor when the editor config key is unset. PAGER selects the preview pager when the pager config key is unset. NO_COLOR disables color when color policy is auto.
 
 XDG_CONFIG_HOME controls the user configuration directory. XDG_DATA_HOME controls the default user man-page installation root.
 
@@ -51,4 +51,4 @@ Open a specific library in the terminal browser:
     snip --library ~/Notes.sniplib tui
 
 %%SEE ALSO
-snip-query(1), snip-create(1), snip-edit(1), snip-trash(1), sniplib(5), snip-config(5), snip-agents(7)
+snip-tui(1), snip-query(1), snip-create(1), snip-edit(1), snip-trash(1), snip-git(1), snip-gist(1), sniplib(5), snip-config(5), snip-agents(7)

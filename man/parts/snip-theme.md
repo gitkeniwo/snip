@@ -7,12 +7,12 @@ export copies a theme into the user theme directory for editing. import converts
 List dark themes and inspect one as JSON:
 
     snip theme list --appearance dark
-    snip --output json theme show dracula
+    snip --output json theme show dark-dracula
 
 Export a theme for editing and validate the result:
 
-    snip theme export dracula --as dracula-custom
-    snip theme check dracula-custom
+    snip theme export dark-dracula --as dark-dracula-custom
+    snip theme check dark-dracula-custom
 
 %%SEE ALSO
 snip(1), snip-tui(1), snip-config(1), snip-theme(5)

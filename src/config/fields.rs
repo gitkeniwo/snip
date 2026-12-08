@@ -163,7 +163,7 @@ pub const CONFIG_FIELDS: &[ConfigFieldSpec] = &[
     settable(
         "color",
         ConfigKey::Color,
-        "Controls colored command output.",
+        "Controls colored terminal output.",
         "auto | always | never",
         "\"auto\"",
     ),
@@ -213,7 +213,7 @@ pub const CONFIG_FIELDS: &[ConfigFieldSpec] = &[
     settable(
         "pager",
         ConfigKey::Pager,
-        "Sets the pager command used when PAGER is absent.",
+        "Sets the pager command; takes precedence over PAGER.",
         "non-empty command string",
         "\"less -R\"",
     ),
@@ -241,8 +241,8 @@ pub const CONFIG_FIELDS: &[ConfigFieldSpec] = &[
     settable(
         "tui.theme",
         ConfigKey::TuiTheme,
-        "Selects automatic, light, dark, or named TUI theme resolution.",
-        "auto | light | dark | theme name in TOML",
+        "Selects the TUI appearance: follow the system, or force light or dark.",
+        "auto | light | dark",
         "\"auto\"",
     ),
     settable(
@@ -304,21 +304,21 @@ pub const CONFIG_FIELDS: &[ConfigFieldSpec] = &[
     settable(
         "git.auto_push",
         ConfigKey::GitAutoPush,
-        "Pushes ahead commits after automatic interval work.",
+        "Pushes unpushed commits in the background on the automatic commit interval.",
         "true | false",
         "false",
     ),
     settable(
         "git.auto_pull",
         ConfigKey::GitAutoPull,
-        "Fetches and integrates the upstream during configured TUI startup behavior.",
+        "Pulls the upstream once when the TUI starts.",
         "true | false",
         "false",
     ),
     settable(
         "git.backup_on_quit",
         ConfigKey::GitBackupOnQuit,
-        "Requests an interactive backup before TUI exit.",
+        "Commits and pushes library changes when the TUI quits.",
         "true | false",
         "false",
     ),

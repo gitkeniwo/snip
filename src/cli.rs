@@ -21,7 +21,7 @@ pub struct Cli {
     #[arg(long, global = true, value_enum)]
     pub output: Option<OutputMode>,
 
-    /// Color policy for terminal preview.
+    /// Color policy for terminal output.
     #[arg(long, global = true, value_enum)]
     pub color: Option<ColorMode>,
 
@@ -63,7 +63,7 @@ pub enum Command {
         long_about = "Open the interactive terminal browser.\n\nTUI bindings are loaded from keys.toml beside config.toml. Run `snip keys list` to inspect the effective bindings, `snip keys export` to create an editable starting point, and `snip keys check` to validate changes."
     )]
     Tui,
-    /// Inspect and modify ~/.config/snip/config.toml.
+    /// Inspect and modify the user config file.
     Config(ConfigArgs),
     /// Create a new filesystem snippet library.
     Init(InitArgs),
@@ -71,7 +71,7 @@ pub enum Command {
     Info,
     /// List snippets without their full content.
     List(FilterArgs),
-    /// Search titles, tags, notes, and fragment content.
+    /// Search titles, tags, READMEs, notes, and fragment content.
     Search(SearchArgs),
     /// Show a complete snippet.
     Show(ShowArgs),
@@ -89,11 +89,11 @@ pub enum Command {
     Edit(EditArgs),
     /// Manage snippet fragments.
     Fragment(FragmentArgs),
-    /// Manage physical folder paths.
+    /// Create, rename, move, and delete folders.
     Folder(FolderArgs),
-    /// Rename or remove tags across snippets.
+    /// List, rename, or delete tags across snippets.
     Tag(TagArgs),
-    /// List, inspect, and switch TUI color themes.
+    /// List, select, validate, and customize TUI color themes.
     Theme(ThemeArgs),
     /// Inspect, validate, and export TUI key bindings.
     #[cfg(feature = "tui")]
@@ -110,7 +110,7 @@ pub enum Command {
     Doctor(DoctorArgs),
     /// Normalize snippet package directory names.
     Organize(OrganizeArgs),
-    /// Import another snippet format.
+    /// Import snippets from SnippetsLab.
     Import(ImportArgs),
     /// Run Git operations scoped to this library.
     Git(GitArgs),
@@ -153,7 +153,7 @@ pub struct FilterArgs {
     /// Order of the listing. Pinned snippets always come first.
     #[arg(long, default_value = "modified")]
     pub sort: SortMode,
-    /// Compact rows (id, title, folder, tags, fragment count, bytes, short fingerprint) for agents.
+    /// Compact rows for agents: id, citation, title, folder, tags, fragment count, bytes, short fingerprint, modified time.
     #[arg(long)]
     pub brief: bool,
 }
@@ -207,7 +207,7 @@ impl SearchArgs {
 
 #[derive(Args, Debug)]
 pub struct ShowArgs {
-    /// Snippet title, folder/title, UUID prefix, or package path.
+    /// Snippet title, folder/title, UUID prefix, package path, or citation such as 937caecb#2.
     pub selector: String,
     /// Print the structure only: fragments with language, bytes, lines, and whether they have a note. No text.
     #[arg(long, conflicts_with = "max_bytes")]
@@ -230,7 +230,7 @@ impl ShowArgs {
 
 #[derive(Args, Debug)]
 pub struct CatArgs {
-    /// Snippet title, folder/title, UUID prefix, or package path.
+    /// Snippet title, folder/title, UUID prefix, package path, or citation such as 937caecb#2.
     pub selector: String,
     /// 1-based index or fragment UUID prefix.
     #[arg(long)]
@@ -267,7 +267,7 @@ pub struct PreviewArgs {
 
 #[derive(Args, Debug)]
 pub struct PathArgs {
-    /// Snippet title, folder/title, UUID prefix, or package path.
+    /// Snippet title, folder/title, UUID prefix, package path, or citation such as 937caecb#2.
     pub selector: String,
     /// Print the path to snippet.toml.
     #[arg(long, conflicts_with_all = ["readme", "fragment"])]
@@ -284,7 +284,7 @@ pub struct PathArgs {
 /// This is the CLI counterpart of the TUI's `v` key.
 #[derive(Args, Debug)]
 pub struct OpenArgs {
-    /// Snippet title, folder/title, UUID prefix, or package path.
+    /// Snippet title, folder/title, UUID prefix, package path, or citation such as 937caecb#2.
     pub selector: String,
     /// Open snippet.toml.
     #[arg(long, conflicts_with_all = ["readme", "fragment"])]
@@ -358,7 +358,7 @@ pub struct OptimisticArgs {
 
 #[derive(Args, Clone, Debug)]
 pub struct EditArgs {
-    /// Snippet title, folder/title, UUID prefix, or package path.
+    /// Snippet title, folder/title, UUID prefix, package path, or citation such as 937caecb#2.
     pub selector: String,
     /// Create the snippet when the selector matches nothing, then open the editor.
     #[arg(long)]
@@ -384,10 +384,10 @@ pub struct EditArgs {
     /// Lock the snippet against mutation.
     #[arg(long, conflicts_with = "unlock")]
     pub lock: bool,
-    /// Unlock the snippet.
+    /// Unlock the snippet. Needs no --force on its own.
     #[arg(long, conflicts_with = "lock")]
     pub unlock: bool,
-    /// Target fragment for structured changes or external editing.
+    /// Fragment to change or open: 1-based index or UUID prefix.
     #[arg(long)]
     pub fragment: Option<String>,
     /// Replace the selected fragment title.
@@ -624,7 +624,7 @@ pub struct RestoreArgs {
 pub struct PurgeArgs {
     /// Trash entry ID or unique prefix.
     pub selector: String,
-    /// Confirm permanent deletion without an interactive prompt.
+    /// Confirm permanent deletion. Required: purge never prompts.
     #[arg(long)]
     pub yes: bool,
 }
@@ -750,8 +750,8 @@ pub struct GistPushArgs {
     /// cannot be changed afterwards.
     #[arg(long)]
     pub public: bool,
-    /// Gist description. Defaults to the snippet title, then to the
-    /// description recorded by the previous push.
+    /// Gist description. Defaults to the description recorded by the
+    /// previous push, then to the snippet title.
     #[arg(long)]
     pub desc: Option<String>,
     /// Publish a new gist and replace the recorded one, leaving the old gist
@@ -822,7 +822,7 @@ pub struct ManArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum ManCommand {
-    /// Print the resolved man hierarchy root containing man1, man5, and man7.
+    /// Print the directory pages install into (it holds man1, man5, and man7).
     Path {
         /// Resolve the directory below PREFIX/share instead of the user data directory.
         #[arg(long)]
@@ -904,7 +904,7 @@ pub enum KeysCommand {
     },
     /// Print the resolved keys.toml path.
     Path,
-    /// Write the built-in bindings as an authoritative keys.toml.
+    /// Write the complete built-in key map to keys.toml.
     Export {
         /// Export only one mode.
         #[arg(long, value_enum)]
@@ -913,7 +913,7 @@ pub enum KeysCommand {
         #[arg(long)]
         force: bool,
     },
-    /// Validate keys.toml and report strict binding diagnostics.
+    /// Validate keys.toml and report conflicts and lockouts.
     Check,
 }
 

@@ -21,11 +21,9 @@ A citation is a snippet UUID prefix followed by # and a fragment selector, such 
 .PP
 For list and search, \-\-folder includes the named folder and all descendants. Add \-\-no\-subfolders for only the direct folder, and pass \-\-folder "" for Uncategorized. Folder matching is case\-insensitive on complete path components. \-\-tag restricts results to one tag.
 .PP
-For agents with a limited context budget, three opt\-in flags keep reads small. search \-\-brief returns one row per snippet with its size in bytes, short fingerprint, and matched fragments, and no content; list \-\-brief returns compact rows; show \-\-outline returns fragments with language, bytes, and line counts but no text, and show \-\-max\-bytes N returns text up to a byte budget. cat accepts \-\-lines A:B and \-\-max\-bytes N to print a slice. Cuts always land on a line boundary unless a single line exceeds the budget. cat reports truncation on standard error and keeps standard output as raw bytes. In JSON output, the brief, outline, and max\-bytes shapes are compact one\-line JSON. Defaults are unchanged without these flags.
+For agents with a limited context budget, opt\-in flags keep reads small. search \-\-brief returns one row per snippet with its size in bytes, short fingerprint, and matched fragments, and no content; list \-\-brief returns compact rows; show \-\-outline returns fragments with language, bytes, and line counts but no text, and show \-\-max\-bytes N returns text up to a byte budget. cat accepts \-\-lines A:B and \-\-max\-bytes N to print a slice. Cuts always land on a line boundary unless a single line exceeds the budget. cat reports truncation on standard error and keeps standard output as raw bytes. In JSON output, the brief, outline, and max\-bytes shapes are compact one\-line JSON. Without \-\-fragment, cat prints fragment 1 and, when the snippet has more, writes a note to standard error.
 .PP
 Use show for structured content and fingerprints, cat for pipelines, and preview for people. JSON and JSONL output contracts are documented in snip\-agents(7).
-.PP
-When cat is used without \-\-fragment on a snippet containing multiple fragments, it still prints only fragment 1 and writes a selection note to standard error.
 .PP
 Global options are described in snip(1).
 .SH "COMMANDS"
@@ -57,12 +55,12 @@ created: Most recently created first
 .RE
 .TP
 \fB\-\-brief\fR
-Compact rows (id, title, folder, tags, fragment count, bytes, short fingerprint) for agents
+Compact rows for agents: id, citation, title, folder, tags, fragment count, bytes, short fingerprint, modified time
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help (see a summary with \*(Aq\-h\*(Aq)
 .SS "snip search"
-Search titles, tags, notes, and fragment content
+Search titles, tags, READMEs, notes, and fragment content
 .TP
 \fB\-\-regex\fR
 Treat QUERY as a regular expression. Case\-insensitive; use (?\-i) to opt out
@@ -122,7 +120,7 @@ Stop after about N bytes of text (README, then each fragment and note in order),
 Print help
 .TP
 <\fISELECTOR\fR>
-Snippet title, folder/title, UUID prefix, or package path
+Snippet title, folder/title, UUID prefix, package path, or citation such as 937caecb#2
 .SS "snip cat"
 Print one fragment with no decorations
 .TP
@@ -139,7 +137,7 @@ Stop after about N bytes, cutting on a line boundary. Applied after \-\-lines
 Print help
 .TP
 <\fISELECTOR\fR>
-Snippet title, folder/title, UUID prefix, or package path
+Snippet title, folder/title, UUID prefix, package path, or citation such as 937caecb#2
 .SS "snip preview"
 Render a snippet for terminal or HTML preview
 .TP
@@ -185,7 +183,7 @@ Print the path to a fragment selected by 1\-based index or UUID prefix
 Print help
 .TP
 <\fISELECTOR\fR>
-Snippet title, folder/title, UUID prefix, or package path
+Snippet title, folder/title, UUID prefix, package path, or citation such as 937caecb#2
 .SS "snip open"
 Open a managed path in an external application
 .TP
@@ -205,7 +203,7 @@ Command to launch. Defaults to the `gui_editor` config key, then `code`
 Print help
 .TP
 <\fISELECTOR\fR>
-Snippet title, folder/title, UUID prefix, or package path
+Snippet title, folder/title, UUID prefix, package path, or citation such as 937caecb#2
 .SS "snip info"
 Show library metadata and counts
 .TP

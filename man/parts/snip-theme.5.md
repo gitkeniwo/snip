@@ -43,7 +43,7 @@ An extending theme declares identity, appearance, and extends, then overrides on
     pill_primary = "#7daea3"
 
 %%VALIDATION
-theme check blocks use for foreground-contrast and selection-contrast failures at 4.5:1. It warns about role legibility at 4.5:1 and graphic legibility for rule at 3.0:1 or border at 2.5:1. computed-foreground is a note because runtime fallback preserves readability.
+theme check warns when accent, muted, selection, pill, tag, and status roles are not all distinct colors. It blocks use for foreground-contrast and selection-contrast failures at 4.5:1. It warns about role legibility at 4.5:1 and graphic legibility for rule at 3.0:1 or border at 2.5:1. computed-foreground is a note because runtime fallback preserves readability.
 
 %%SEE ALSO
 snip(1), snip-tui(1), snip-theme(1), snip-config(5)

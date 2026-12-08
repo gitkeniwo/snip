@@ -11,7 +11,7 @@ The top-level inherit-defaults boolean defaults to true. Each configurable mode 
     "snippet.rename" = ["r", "f2"]
     "snippet.move" = []
 
-Mentioned actions lose their previous bindings before replacements are inserted, allowing two keys to be swapped. Duplicate claims in one mode are rejected together. ctrl-c is reserved. Unknown modes, action slugs, chord names, and configurable search mode entries are errors.
+Mentioned actions lose their previous bindings before replacements are inserted, allowing two keys to be swapped. Duplicate claims in one mode are rejected together. ctrl-c is reserved. Unknown modes, action slugs, and chord names are errors, and so is a [search] table, because search mode is not configurable.
 
 %%MODES
 Normal pane stacks include global and the focused pane mode. Exclusive fragment-grab, trash, help, git, gist, and search modes take over input but inherit a small allowlist from global. When several modes are active, the narrower mode wins.

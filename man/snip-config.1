@@ -11,14 +11,14 @@ snip\-config \- inspect and modify snip configuration
 \fBsnip config set\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIKEY\fR> <\fIVALUE\fR> 
 \fBsnip config unset\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIKEY\fR> 
 .SH "DESCRIPTION"
-Inspect and modify the user configuration. path prints the resolved config file, show prints effective stored values, init creates a file, set updates one supported key, and unset removes a key so the built\-in default applies again.
+Inspect and modify the user configuration. path prints the resolved config file, show prints the stored values, init creates a file, set updates one supported key, and unset removes a key so the built\-in default applies again.
 .PP
 Unknown TOML fields are preserved when snip writes the file. Configuration key meanings and defaults are documented in snip\-config(5).
 .PP
 Global options are described in snip(1).
 .SH "COMMANDS"
 .SS "snip config"
-Inspect and modify ~/.config/snip/config.toml
+Inspect and modify the user config file
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help
@@ -58,7 +58,7 @@ default\-library: Selects the fallback library after command\-line, environment,
 .IP \(bu 2
 output: Selects the default command output format.
 .IP \(bu 2
-color: Controls colored command output.
+color: Controls colored terminal output.
 .IP \(bu 2
 preview\-render: Selects the default preview renderer.
 .IP \(bu 2
@@ -70,7 +70,7 @@ editor\-cwd: Selects the working directory used by the external editor.
 .IP \(bu 2
 gui\-editor: Sets the GUI editor command used by open and TUI external\-app actions.
 .IP \(bu 2
-pager: Sets the pager command used when PAGER is absent.
+pager: Sets the pager command; takes precedence over PAGER.
 .IP \(bu 2
 default\-language: Sets the language assigned by create when no language is supplied.
 .IP \(bu 2
@@ -78,7 +78,7 @@ default\-folder: Sets the folder assigned by create; an empty value means Uncate
 .IP \(bu 2
 default\-tags: Sets the tags assigned by create when no tags are supplied.
 .IP \(bu 2
-tui\-theme: Selects automatic, light, dark, or named TUI theme resolution.
+tui\-theme: Selects the TUI appearance: follow the system, or force light or dark.
 .IP \(bu 2
 tui\-light\-theme: Selects the theme used for the light appearance slot.
 .IP \(bu 2
@@ -96,11 +96,11 @@ tui\-copy\-path\-style: Controls how the TUI quotes a copied path that contains 
 .IP \(bu 2
 git\-auto\-commit\-interval: Sets the automatic commit interval; zero disables scheduled commits and pushes.
 .IP \(bu 2
-git\-auto\-push: Pushes ahead commits after automatic interval work.
+git\-auto\-push: Pushes unpushed commits in the background on the automatic commit interval.
 .IP \(bu 2
-git\-auto\-pull: Fetches and integrates the upstream during configured TUI startup behavior.
+git\-auto\-pull: Pulls the upstream once when the TUI starts.
 .IP \(bu 2
-git\-backup\-on\-quit: Requests an interactive backup before TUI exit.
+git\-backup\-on\-quit: Commits and pushes library changes when the TUI quits.
 .RE
 .TP
 <\fIVALUE\fR>
@@ -123,7 +123,7 @@ default\-library: Selects the fallback library after command\-line, environment,
 .IP \(bu 2
 output: Selects the default command output format.
 .IP \(bu 2
-color: Controls colored command output.
+color: Controls colored terminal output.
 .IP \(bu 2
 preview\-render: Selects the default preview renderer.
 .IP \(bu 2
@@ -135,7 +135,7 @@ editor\-cwd: Selects the working directory used by the external editor.
 .IP \(bu 2
 gui\-editor: Sets the GUI editor command used by open and TUI external\-app actions.
 .IP \(bu 2
-pager: Sets the pager command used when PAGER is absent.
+pager: Sets the pager command; takes precedence over PAGER.
 .IP \(bu 2
 default\-language: Sets the language assigned by create when no language is supplied.
 .IP \(bu 2
@@ -143,7 +143,7 @@ default\-folder: Sets the folder assigned by create; an empty value means Uncate
 .IP \(bu 2
 default\-tags: Sets the tags assigned by create when no tags are supplied.
 .IP \(bu 2
-tui\-theme: Selects automatic, light, dark, or named TUI theme resolution.
+tui\-theme: Selects the TUI appearance: follow the system, or force light or dark.
 .IP \(bu 2
 tui\-light\-theme: Selects the theme used for the light appearance slot.
 .IP \(bu 2
@@ -161,11 +161,11 @@ tui\-copy\-path\-style: Controls how the TUI quotes a copied path that contains 
 .IP \(bu 2
 git\-auto\-commit\-interval: Sets the automatic commit interval; zero disables scheduled commits and pushes.
 .IP \(bu 2
-git\-auto\-push: Pushes ahead commits after automatic interval work.
+git\-auto\-push: Pushes unpushed commits in the background on the automatic commit interval.
 .IP \(bu 2
-git\-auto\-pull: Fetches and integrates the upstream during configured TUI startup behavior.
+git\-auto\-pull: Pulls the upstream once when the TUI starts.
 .IP \(bu 2
-git\-backup\-on\-quit: Requests an interactive backup before TUI exit.
+git\-backup\-on\-quit: Commits and pushes library changes when the TUI quits.
 .RE
 .SH "EXAMPLES"
 Print the configuration path and current contents:
