@@ -2323,6 +2323,21 @@ mod tests {
         }
     }
 
+    /// Populate `.snip/cache/catalog.v1.bin` strictly after the filesystem's
+    /// coarse timestamp tick advances past any recently created or mutated
+    /// library entries so racy-stat validation treats the cache as warm on
+    /// every OS (including Linux ext4 coarse jiffy clocks and Windows NTFS).
+    fn warm_cache(library: &Library) -> CatalogSnapshot {
+        for _ in 0..80 {
+            thread::sleep(Duration::from_millis(15));
+            let catalog = library.scan().unwrap();
+            if load_validated_metadata(library).unwrap().is_some() {
+                return catalog;
+            }
+        }
+        panic!("cache remained racy after waiting for filesystem clock tick");
+    }
+
     #[test]
     fn cold_warm_round_trip_preserves_every_field_and_extra_toml() {
         let temporary = tempfile::tempdir().unwrap();
@@ -2371,8 +2386,8 @@ mod tests {
         fs::create_dir_all(library.snippets_dir().join("EmptyFolder")).unwrap();
         fs::write(library.snippets_dir().join("EmptyFolder/.keep"), b"").unwrap();
 
-        // Cold scan writes cache.
-        let cold = library.scan().unwrap();
+        // Cold scan writes cache (wait past coarse FS tick so warm-cache assertions are deterministic).
+        let cold = warm_cache(&library);
         assert!(cache_file_path(&library).is_file());
 
         // Warm scan loads identically from cache.
@@ -2483,8 +2498,7 @@ mod tests {
         .unwrap();
 
         // Warm the cache.
-        assert_eq!(library.scan().unwrap().snippets.len(), 1);
-        thread::sleep(Duration::from_millis(10));
+        assert_eq!(warm_cache(&library).snippets.len(), 1);
 
         // 1. Symlink injected in attachments/
         let attach_link = snippet.package_path.join("attachments/evil");
@@ -2600,7 +2614,7 @@ mod tests {
         )
         .unwrap();
 
-        let expected = library.scan().unwrap();
+        let expected = warm_cache(&library);
         let path = cache_file_path(&library);
         let valid_bytes = fs::read(&path).unwrap();
         assert!(valid_bytes.len() > HEADER_LEN);
@@ -2947,8 +2961,7 @@ mod tests {
             created.push(snippet);
         }
 
-        let full = library.scan().unwrap();
-        thread::sleep(Duration::from_millis(15));
+        let full = warm_cache(&library);
 
         let meta_catalog = load_validated_metadata(&library).unwrap().unwrap();
         assert_eq!(meta_catalog.library.id, full.library.id);
@@ -3027,8 +3040,7 @@ mod tests {
         )
         .unwrap();
 
-        let _ = library.scan().unwrap();
-        thread::sleep(Duration::from_millis(15));
+        let _ = warm_cache(&library);
         assert!(load_validated_metadata(&library).unwrap().is_some());
 
         let evil = target.package_path.join("attachments/evil");
@@ -3124,8 +3136,7 @@ mod tests {
         }
         let other = extra_other.unwrap();
 
-        let catalog = library.scan().unwrap();
-        thread::sleep(Duration::from_millis(15));
+        let catalog = warm_cache(&library);
         assert!(load_metadata_only(&library).unwrap().is_some());
 
         // 1. Full UUID (hyphenated and simple)
@@ -3214,8 +3225,7 @@ mod tests {
         assert_ne!(loaded_a.fingerprint, s_a.fingerprint);
 
         // 9. External edit to a DIFFERENT snippet's title in snippet.toml
-        let _ = library.scan().unwrap();
-        thread::sleep(Duration::from_millis(15));
+        let _ = warm_cache(&library);
         let other_manifest = other.package_path.join("snippet.toml");
         let retitled_toml = fs::read_to_string(&other_manifest)
             .unwrap()
@@ -3231,8 +3241,7 @@ mod tests {
         );
 
         // 10. Hand-editing UUID inside snippet.toml falls back cleanly.
-        let _ = library.scan().unwrap();
-        thread::sleep(Duration::from_millis(15));
+        let _ = warm_cache(&library);
         let edited_uuid = Uuid::parse_str("feedface-0000-4000-8000-000000000099").unwrap();
         let mutated_toml = fs::read_to_string(&other_manifest)
             .unwrap()
@@ -3266,8 +3275,7 @@ mod tests {
         )
         .unwrap();
 
-        let _ = library.scan().unwrap();
-        thread::sleep(Duration::from_millis(15));
+        let _ = warm_cache(&library);
         assert!(load_metadata_only(&library).unwrap().is_some());
 
         let evil = target.package_path.join("attachments/evil");
@@ -3420,8 +3428,7 @@ mod tests {
             .unwrap();
         }
 
-        let catalog = Arc::new(library.scan().unwrap());
-        thread::sleep(Duration::from_millis(15));
+        let catalog = Arc::new(warm_cache(&library));
         assert!(load_metadata_only(&library).unwrap().is_some());
 
         let index = MemoryIndex::new(Arc::clone(&catalog));
