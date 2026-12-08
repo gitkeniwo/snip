@@ -11,7 +11,7 @@ snip [OPTIONS] <SELECTOR>
 .fi
 .RE
 .SH "DESCRIPTION"
-snip stores code snippets as ordinary files in a .sniplib directory. It provides a scriptable command\-line interface and an optional interactive terminal browser while keeping the filesystem as the source of truth.
+snip stores code snippets as ordinary files in a .sniplib directory. It provides a scriptable command\-line interface and an optional interactive terminal browser; the files are the only copy of the data.
 .PP
 Library resolution follows this order: \-\-library, SNIP_LIBRARY, the nearest ancestor containing snip.toml, then default_library from the user configuration. Commands that need a library fail instead of silently creating one.
 .PP
@@ -37,7 +37,7 @@ jsonl
 .RE
 .TP
 \fB\-\-color\fR \fI<COLOR>\fR
-Color policy for terminal preview
+Color policy for terminal output
 .br
 
 .br
@@ -75,7 +75,7 @@ snip\-tui(1)
 Open the interactive terminal browser
 .TP
 snip\-config(1)
-Inspect and modify ~/.config/snip/config.toml
+Inspect and modify the user config file
 .TP
 snip\-init(1)
 Create a new filesystem snippet library
@@ -87,7 +87,7 @@ snip\-list(1)
 List snippets without their full content
 .TP
 snip\-search(1)
-Search titles, tags, notes, and fragment content
+Search titles, tags, READMEs, notes, and fragment content
 .TP
 snip\-show(1)
 Show a complete snippet
@@ -114,13 +114,13 @@ snip\-fragment(1)
 Manage snippet fragments
 .TP
 snip\-folder(1)
-Manage physical folder paths
+Create, rename, move, and delete folders
 .TP
 snip\-tag(1)
-Rename or remove tags across snippets
+List, rename, or delete tags across snippets
 .TP
 snip\-theme(1)
-List, inspect, and switch TUI color themes
+List, select, validate, and customize TUI color themes
 .TP
 snip\-keys(1)
 Inspect, validate, and export TUI key bindings
@@ -144,7 +144,7 @@ snip\-organize(1)
 Normalize snippet package directory names
 .TP
 snip\-import(1)
-Import another snippet format
+Import snippets from SnippetsLab
 .TP
 snip\-git(1)
 Run Git operations scoped to this library
@@ -178,7 +178,7 @@ SNIP_GH_BIN overrides the gh executable used by gist commands.
 .PP
 SNIP_CLIPBOARD selects the clipboard strategy: system uses only the local system clipboard, osc52 writes only through the OSC 52 terminal escape, and auto (the default) prefers OSC 52 over SSH and the system clipboard otherwise.
 .PP
-EDITOR and VISUAL select the external text editor. PAGER selects the preview pager. NO_COLOR disables color when color policy is auto.
+VISUAL, then EDITOR, select the external text editor when the editor config key is unset. PAGER selects the preview pager when the pager config key is unset. NO_COLOR disables color when color policy is auto.
 .PP
 XDG_CONFIG_HOME controls the user configuration directory. XDG_DATA_HOME controls the default user man\-page installation root.
 .SH "FILES"
@@ -202,10 +202,13 @@ snip \-\-library ~/Notes.sniplib tui
 .fi
 .RE
 .SH "SEE ALSO"
+.BR snip\-tui (1),
 .BR snip\-query (1),
 .BR snip\-create (1),
 .BR snip\-edit (1),
 .BR snip\-trash (1),
+.BR snip\-git (1),
+.BR snip\-gist (1),
 .BR sniplib (5),
 .BR snip\-config (5),
 .BR snip\-agents (7)

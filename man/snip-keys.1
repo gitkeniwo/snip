@@ -11,9 +11,9 @@ snip\-keys \- inspect and manage TUI key bindings
 \fBsnip keys export\fR [\fB\-\-mode\fR] [\fB\-\-force\fR] [\fB\-h\fR|\fB\-\-help\fR] 
 \fBsnip keys check\fR [\fB\-h\fR|\fB\-\-help\fR] 
 .SH "DESCRIPTION"
-Inspect, export, and validate the effective TUI key map. list groups bindings by mode, show finds every binding for an action slug, path prints the keys.toml location, export writes an authoritative default file, and check reports conflicts and lockouts.
+Inspect, export, and validate the effective TUI key map. list groups bindings by mode, show finds every binding for an action slug, path prints the keys.toml location, export writes the complete default map (inherit\-defaults = false), and check reports conflicts and lockouts.
 .PP
-Key bindings are separate from config.toml and are never rewritten by snip config set. The file format, modes, chords, and required escape bindings are documented in snip\-keys(5).
+Key bindings are separate from config.toml and are never rewritten by snip config set. The file format, modes, and chords are documented in snip\-keys(5).
 .PP
 Global options are described in snip(1).
 .SH "COMMANDS"
@@ -70,7 +70,7 @@ Print the resolved keys.toml path
 \fB\-h\fR, \fB\-\-help\fR
 Print help
 .SS "snip keys export"
-Write the built\-in bindings as an authoritative keys.toml
+Write the complete built\-in key map to keys.toml
 .TP
 \fB\-\-mode\fR \fI<MODE>\fR
 Export only one mode
@@ -107,7 +107,7 @@ Overwrite an existing keys.toml
 \fB\-h\fR, \fB\-\-help\fR
 Print help
 .SS "snip keys check"
-Validate keys.toml and report strict binding diagnostics
+Validate keys.toml and report conflicts and lockouts
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help
@@ -116,7 +116,7 @@ List effective preview\-mode bindings and inspect one action:
 .RS 4
 .nf
 snip keys list \-\-mode preview
-snip keys show copy\-content
+snip keys show copy.content
 .fi
 .RE
 .PP

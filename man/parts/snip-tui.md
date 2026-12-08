@@ -1,5 +1,5 @@
 %%DESCRIPTION
-Open the interactive terminal browser for the resolved library. The TUI provides browsing, preview, editing, trash, Git, Gist, theme, and key-help workflows without changing the underlying library format.
+Open the interactive terminal browser for the resolved library. It browses, previews, and edits snippets, and has panels for trash, Git, gists, themes, and key help. Plain snip opens it when run in an interactive terminal.
 
 Bindings are loaded from keys.toml beside config.toml. Use snip keys list to inspect effective bindings and snip keys export to create an editable starting point. The TUI requires a terminal and fails fast when standard input or output is not interactive.
 

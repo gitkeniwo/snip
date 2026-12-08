@@ -53,7 +53,7 @@ Selects the fallback library after command\-line, environment, and ancestor disc
 Selects the default command output format. Values: human | json | jsonl.
 .TP
 \fBcolor (snip config set color)\fR
-Controls colored command output. Values: auto | always | never.
+Controls colored terminal output. Values: auto | always | never.
 .TP
 \fBpreview_render (snip config set preview\-render)\fR
 Selects the default preview renderer. Values: ansi | plain | html.
@@ -71,7 +71,7 @@ Selects the working directory used by the external editor. Values: inherit | lib
 Sets the GUI editor command used by open and TUI external\-app actions. Values: non\-empty command string.
 .TP
 \fBpager (snip config set pager)\fR
-Sets the pager command used when PAGER is absent. Values: non\-empty command string.
+Sets the pager command; takes precedence over PAGER. Values: non\-empty command string.
 .TP
 \fBdefault_language (snip config set default\-language)\fR
 Sets the language assigned by create when no language is supplied. Values: non\-empty language name.
@@ -83,7 +83,7 @@ Sets the folder assigned by create; an empty value means Uncategorized. Values: 
 Sets the tags assigned by create when no tags are supplied. Values: comma\-separated tags for the CLI; string array in TOML.
 .TP
 \fBtui.theme (snip config set tui\-theme)\fR
-Selects automatic, light, dark, or named TUI theme resolution. Values: auto | light | dark | theme name in TOML.
+Selects the TUI appearance: follow the system, or force light or dark. Values: auto | light | dark.
 .TP
 \fBtui.light_theme (snip config set tui\-light\-theme)\fR
 Selects the theme used for the light appearance slot. Values: non\-empty theme name.
@@ -110,13 +110,13 @@ Controls how the TUI quotes a copied path that contains spaces or shell characte
 Sets the automatic commit interval; zero disables scheduled commits and pushes. Values: non\-negative whole number of minutes.
 .TP
 \fBgit.auto_push (snip config set git\-auto\-push)\fR
-Pushes ahead commits after automatic interval work. Values: true | false.
+Pushes unpushed commits in the background on the automatic commit interval. Values: true | false.
 .TP
 \fBgit.auto_pull (snip config set git\-auto\-pull)\fR
-Fetches and integrates the upstream during configured TUI startup behavior. Values: true | false.
+Pulls the upstream once when the TUI starts. Values: true | false.
 .TP
 \fBgit.backup_on_quit (snip config set git\-backup\-on\-quit)\fR
-Requests an interactive backup before TUI exit. Values: true | false.
+Commits and pushes library changes when the TUI quits. Values: true | false.
 .SS "File\-only keys"
 .TP
 \fBvscode_cmd (file only)\fR

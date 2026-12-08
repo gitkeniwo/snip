@@ -26,7 +26,7 @@
 
 </p>
 
-`snip` is a terminal replacement for the MacOS app SnippetsLab: 
+`snip` is a terminal replacement for the macOS app SnippetsLab: 
 save your snippets as plain files, version them with Git, 
 and let AI agents read and write the snippet library for you through packaged agent skills.
 Code, notes, and metadata in `snip` are ordinary text you can freely grep, diff, edit in any editor, and put
@@ -44,8 +44,9 @@ Runs on Linux, macOS, and Windows.
 
 ## Installation
 
-Every route installs one command, `snip`. Distribution packages are named
-`sniplab` after the crate. Linux x86_64 and arm64 are covered throughout.
+Every route installs one command, `snip`. The crate and the Linux
+distribution packages are named `sniplab`; Homebrew and Scoop use `snip`.
+Linux packages cover x86_64 and arm64.
 
 | System | Quick start |
 |---|---|
@@ -79,12 +80,8 @@ Re-run it to **upgrade**, or pass `--uninstall` to **remove** the binary:
 curl -fsSL https://github.com/gitkeniwo/snip/releases/latest/download/install.sh | sh -s -- --uninstall
 ```
 
-Manual pages and shell completions are opt-in after installation:
-
-```bash
-snip man install
-snip completion bash|zsh|fish
-```
+Manual pages and shell completions are not installed by the script; see
+[Manual pages](#manual-pages) and [Shell completion](#shell-completion).
 
 ### macOS / Linux (Homebrew)
 
@@ -142,8 +139,7 @@ Each repository carries both amd64 and arm64, and `apt` picks the right one, so
 the block above is the same on either architecture.
 
 On a distribution missing from the table, such as Debian 12 or a non-LTS Ubuntu,
-install the standalone `.deb` from a release instead. It needs glibc 2.35 or
-newer, and upgrading means downloading the newer file again:
+install the standalone `.deb` from a release instead (see [Notes](#notes)):
 
 ```bash
 curl -fLO https://github.com/gitkeniwo/snip/releases/latest/download/snip-x86_64-unknown-linux-gnu.deb
@@ -173,10 +169,9 @@ on both x86_64 and arm64. On Enterprise Linux, `dnf copr enable` ships in
 sudo dnf install dnf-plugins-core
 ```
 
-Or grab the standalone `.rpm` from a release. It needs glibc 2.35 or newer, so
-it suits Fedora and the Enterprise Linux 10 family (RHEL 10.0+, Rocky Linux
-10.0+, AlmaLinux 10.0+, Oracle Linux 10+, CentOS Stream 10+), but not
-Enterprise Linux 9, which ships glibc 2.34. Use Copr there:
+Or grab the standalone `.rpm` from a release. Its glibc 2.35 floor rules out
+Enterprise Linux 9 (glibc 2.34), so use Copr there; Fedora and the Enterprise
+Linux 10 family are fine:
 
 ```bash
 curl -fLO https://github.com/gitkeniwo/snip/releases/latest/download/snip-x86_64-unknown-linux-gnu.rpm
@@ -340,9 +335,9 @@ Release history is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Quick start
 
-Install `snip`, then run it in an interactive terminal and answer the three
-setup questions. It creates (or connects) a library and can make it your
-default:
+Install `snip`, then run it in an interactive terminal and answer the setup
+questions. It creates a library (or connects an existing one) and can make it
+your default:
 
 ```bash
 snip
@@ -364,15 +359,14 @@ printf 'echo hello\n' | snip create \
 snip list
 snip list --sort modified          # modified | created | title
 snip search hello
-snip Hello                         # same human preview as `snip preview Hello`
-snip preview Hello                 # use this form when passing preview options
-snip open Hello                    # hand a managed path to an app
+snip Hello                         # shorthand for `snip preview Hello`
+snip preview Hello --pager         # options need the explicit form
+snip open Hello                    # open its directory in your GUI editor
 ```
 
-For quick human lookup, `snip <selector>` is exactly `snip preview <selector>`,
-including its header. Quote selectors containing spaces. Preview options belong
-on `snip preview`; a title that matches a subcommand name must also use the
-explicit `snip preview <selector>` form.
+`snip <selector>` is exactly `snip preview <selector>`. Quote selectors that
+contain spaces, and use `snip preview` for a title that matches a subcommand
+name.
 
 Then open the terminal browser:
 
@@ -391,13 +385,14 @@ default.
 - **Plain-file library.** One directory per snippet, holding fragments, notes, a
   README, and a TOML manifest. [FORMAT.md](FORMAT.md) specifies it normatively.
 - **CLI for everything.** Create, list, search, show, edit, move, tag, trash,
-  restore, import, and repair, with `--output json` or `jsonl` on every command.
+  restore, import, and repair, with `--output json` or `jsonl` on every command
+  that returns records.
 - **Terminal browser.** Three-pane TUI with syntax highlighting, live reload,
   and mouse support.
 - **Concurrency-safe writes.** Library lock, atomic writes, and `--if-hash`
   fingerprint checks so a writer cannot overwrite a version it never read.
-- **Structure-aware search.** Regex, field filters, and context lines, so it
-  replaces `grep`/`rg` over the library.
+- **Structure-aware search.** Regex, field filters (title, tag, README,
+  content, note), and context lines.
 - **SnippetsLab import.** Preserves UUIDs, hierarchy, tags, flags, timestamps,
   content, and notes.
 - **Optional Git backup.** Commit, push, and fetch scoped to the library, with
@@ -408,9 +403,8 @@ default.
 ## Terminal browser
 
 Three panes: the library on the left, snippets in the middle, a preview on the
-right. Press `S` to hide the library pane for a narrow terminal; it is a
-session-only adjustment, so the pane returns the next time you open the TUI. A
-file watcher picks up changes made outside the browser.
+right. `S` hides the library pane on a narrow terminal until the TUI restarts.
+A file watcher picks up changes made outside the browser.
 
 The left pane holds the scopes you can be in (`All snippets`, `Uncategorized`,
 `Trash`), then `Filters`, then the folder and tag trees. Moving the cursor onto
@@ -419,9 +413,9 @@ and preview normally, so you can read one before restoring it with `u` or
 purging it with `x`. `Published`, under `Filters`, is a toggle that narrows
 whatever you are already looking at; press `Enter` or click to apply it.
 
-`/` filters the list as you type, and matches are highlighted in the rows. The
-active query shows as the last breadcrumb segment, so a filtered list is never
-mistaken for the whole library. `Enter` keeps the query, `Esc` clears it.
+`/` filters the list as you type and highlights matches; the active query
+shows as the last breadcrumb segment. `Enter` or `Esc` stops typing and keeps
+the filter; a second `Esc` clears it.
 
 | Key | |
 |---|---|
@@ -438,17 +432,16 @@ mistaken for the whole library. `Enter` keeps the query, `Esc` clears it.
 
 Bindings can be changed per mode in `keys.toml`. Run `snip keys list` to see
 the effective map, `snip keys path` to locate the file, or `snip keys export`
-to create a complete editable starting point; `snip keys check` validates it.
-An export begins with its syntax: values are one chord or a list, `[]` unbinds
-an action, and `inherit-defaults = false` makes a full export authoritative.
+to write the full default map as a starting point; `snip keys check` validates
+it. The file syntax is in `snip man show keys.5`.
 
 `?` opens a cheatsheet for the context that was active when help opened. Use
 `/` to filter it, `a` to switch between that context and all modes, and `s` to
 sort by key or action. The generated [key reference](docs/keys.md) lists every
 mode, inherited binding, and fixed input.
 
-Keys are named after the CLI commands they run, so `r` on a folder is `snip
-folder rename`. The mouse works as expected: click to focus, double-click to
+Keys mirror the CLI where they can: `r` on a folder is `snip folder rename`.
+The mouse works as expected: click to focus, double-click to
 drill in, scroll the pane under the cursor, drag across the preview to copy.
 
 ### Command palette
@@ -456,8 +449,7 @@ drill in, scroll the pane under the cursor, drag across the preview to copy.
 `:` or `Ctrl-P` opens a fuzzy-matched list of every command, each spelled out
 (`Folder: Rename`, `Snippet: Rename`, `Git: Commit`) and runnable regardless of
 which pane has focus. Commands that cannot run right now stay visible, greyed
-out with the reason; the rest show their key binding, so the palette doubles as
-a way to learn the shortcuts.
+out with the reason; the rest show their key binding.
 
 ### Appearance
 
@@ -469,17 +461,15 @@ terminal whose background differs from the system:
 SNIP_TUI_THEME=light snip     # or: snip config set tui-theme light
 ```
 
-While the TUI is running, press `A` to toggle light/dark for this session only.
-This is useful when the host's system appearance does not describe the terminal
-you are actually using, such as a phone connected over SSH. Run **Clear
-Appearance Override** from the command palette to restore normal theme
-resolution; it may use `tui.theme`, `SNIP_TUI_THEME`, or system detection.
-Neither command writes to `config.toml`.
+`SNIP_TUI_THEME` also accepts a theme name, which pins that theme for the run
+(see [Themes](#themes)).
 
-Any other `SNIP_TUI_THEME` value selects a theme by name for that run (see
-[Themes](#themes)). `A` overrides either form: if the variable pins a name such
-as `dark-nord`, the first press drops the pin and loads your configured
-`light_theme` or `dark_theme`.
+While the TUI is running, `A` toggles light/dark for this session only, for
+example when you reach the host over SSH from a phone in dark mode. It takes
+precedence over `SNIP_TUI_THEME`; if the variable pinned a name, the first press
+drops the pin and loads your configured `light_theme` or `dark_theme`. **Clear
+Appearance Override** in the command palette goes back to normal resolution.
+Neither writes to `config.toml`.
 
 ### Themes
 
@@ -517,7 +507,7 @@ TUI is open. Only the bar caps change; borders, arrows, and stars stay.
 
 ## Agent-friendly operations
 
-Every command takes `--output json` or `jsonl`. Use UUIDs from that output for
+Every command that returns records takes `--output json` or `jsonl`. Use UUIDs or citations from that output for
 deterministic operations; titles are accepted only when they identify exactly one
 snippet.
 
@@ -528,7 +518,7 @@ snip --output json list --folder Scripts --no-subfolders
 snip --output json search terraform
 snip --output json show 428ac138
 
-# Search is structure-aware, so it replaces grep/rg over the library
+# Regex, context lines, and field filters
 snip --output json search 'kubectl (apply|rollout)' --regex
 snip --output json search rollout --context 2      # surrounding lines
 snip --output json search deploy --field title --field tag --limit 10
@@ -543,14 +533,14 @@ snip edit 428ac138 --fragment 2 --lines 10:40 --content-file part.txt \
   --if-hash a26fb40ed738e6be --brief               # replace just those lines; no echo
 
 # Content, notes, and READMEs take an inline value or a file (- is stdin)
-snip edit 428ac138 --content 'replacement content' --if-hash 03ab...
-snip edit 428ac138 --content-file - --if-hash 03ab... <<'EOF'
+snip edit 428ac138 --content 'replacement content' --if-hash a26fb40ed738e6be
+snip edit 428ac138 --content-file - --if-hash a26fb40ed738e6be <<'EOF'
 replacement content
 EOF
 ```
 
 With `--output json`, the `--brief`, `--outline`, and `--max-bytes` shapes are
-compact one-line JSON. JSONL and human output are unchanged.
+compact one-line JSON.
 
 `search` results carry the snippet's `fingerprint`, so a metadata change can go
 straight to `--if-hash` without a separate `show`. Commands that would open an
@@ -657,8 +647,11 @@ snip config set tui-sort modified
 snip config set tui-density compact
 snip config set tui-line-numbers false
 snip config set tui-simplified-ui true
+snip config set tui-copy-path-style escape
+snip config set gui-editor zed
 snip config set git-auto-commit-interval 15
 snip config set git-auto-push true
+snip config set git-auto-pull true
 snip config set git-backup-on-quit true
 snip config unset default-folder
 ```
@@ -693,13 +686,12 @@ copy_path_style = "quote"  # quote | escape | raw; shell quoting for the `p` cop
 
 [git]
 auto_commit_interval = 0   # minutes; 0 disables automatic Git operations
-auto_push = false          # push ahead commits in the background
-backup_on_quit = false
+auto_push = false          # push unpushed commits in the background
+auto_pull = false          # pull once when the TUI starts
+backup_on_quit = false     # commit and push when the TUI quits
 ```
 
-`SNIP_TUI_THEME=light|dark` overrides `[tui].theme`; any other non-empty value
-selects a theme by name for that run. An in-app `A` appearance override takes
-precedence over `SNIP_TUI_THEME` and lasts only for the current TUI session.
+`SNIP_TUI_THEME` overrides `[tui].theme` (see [Appearance](#appearance)).
 Config values are defaults only; explicit CLI options override them. Unknown
 TOML fields are preserved when `snip config set` or `unset` rewrites the file,
 so future settings can coexist.
@@ -708,13 +700,13 @@ In the TUI, `y` copies the fragment content, `Y` copies a citation (`937caecb`, 
 `937caecb#2` with a fragment open) that `snip show` and `snip cat` resolve, and
 `p` copies a path: the fragment's file when one is open, otherwise the snippet
 directory. `p` quotes paths containing spaces or shell characters according to
-`tui.copy_path_style`; the palette's "Copy › Managed Path (raw)" skips the
-quoting once. `snip path` and `--json` output are never quoted.
+`tui.copy_path_style`; the palette's `Copy: Managed Path (raw)` skips the
+quoting once. `snip path` output is never quoted.
 
 `SNIP_CLIPBOARD=system|osc52|auto` controls where copies go (default `auto`).
 Over SSH, `auto` prefers the OSC 52 terminal escape so text lands on the client
-machine's clipboard instead of the host's — this is how `p`, `y`, and gist URL
-copies behave in a remote TUI session. `system` forces the local system
+machine's clipboard instead of the host's; this applies to every TUI copy and
+to `snip gist url --copy`. `system` forces the local system
 clipboard, and `osc52` forces the escape sequence; both fail hard when their
 method is unavailable instead of falling back.
 
@@ -763,7 +755,8 @@ you can move or rename them by hand; the UUID in the manifest is the stable
 identity. Nothing under `.snip/` is user data, and deleting it while snip is not
 running never loses anything.
 
-Three kinds of state live in three places, and only one of them belongs in Git:
+Library data travels with the library through Git; machine state and your
+preferences do not:
 
 | Where | What | Scope | In Git |
 |---|---|---|---|
@@ -772,14 +765,13 @@ Three kinds of state live in three places, and only one of them belongs in Git:
 | `Main.sniplib/.snip/` | library lock, in-flight transactions, reserved cache | one library, one machine | no |
 | `~/.config/snip/config.toml` | your preferences: default library, editor, pager, colors, theme, Git automation | all libraries, one machine | no (it lives outside the library) |
 
-The distinction that matters when you sync: `snip.toml` says *what this library
-is* and travels with it, so the same library has the same UUID on every machine.
-`config.toml` says *how you use snip* and stays on the machine, which is why a
-second machine needs its own `snip config set default-library` after a clone.
-`.snip/` is scratch space, and holds nothing a clone needs to carry.
+Because `snip.toml` travels, a library keeps its UUID on every machine.
+Because `config.toml` does not, a second machine needs its own
+`snip config set default-library` after a clone.
 
-Editor changes are picked up on the next scan. CLI writes take a library lock
-and are atomic, so `snip doctor --repair` can recover an interrupted one.
+Files edited by hand are picked up on the next scan. CLI writes take the library
+lock and stage each change as a transaction, so `snip doctor --repair` can
+finish or roll back one that was interrupted.
 
 [FORMAT.md](FORMAT.md) specifies the format normatively, so another tool can
 read and write a library without going through snip.
@@ -816,11 +808,8 @@ snip import snippetslab \
 ```
 
 The importer preserves snippet and fragment UUIDs, hierarchy, tags, flags,
-timestamps, content, notes, and original lexer names. Attachments are reported
-but their private SnippetsLab relationships are not imported in format v1.
-
-A committed 2.6-format library fixture is imported by a regression test on every
-CI run, so decoder regressions are caught before a release.
+timestamps, content, notes, and original lexer names. Attachments are counted
+in the report but not imported.
 
 ## Git backup and deletion
 
@@ -844,21 +833,20 @@ snip --library Main.sniplib git pull
 snip git clone <remote> [path] [--gh] [--set-default]
 ```
 
-`snip init --git` only applies at creation time; `snip git init` makes an
-existing library a repository, and is idempotent when it already is one.
-`commit` stages and commits only library content. `clone` restores a library
-without first resolving an existing library; pass `--gh` to delegate GitHub
-credentials to the GitHub CLI. `backup` commits when the
+`snip init --git` only applies at creation time; `snip git init` turns an
+existing library into a repository and does nothing if it already is one.
+`commit` stages and commits only library content. `backup` commits when the
 library is dirty and pushes whenever the branch is ahead of its upstream, so it
-also handles a clean worktree with earlier local commits. `push` retries only
+also pushes earlier local commits and is safe to repeat. `push` retries only
 the push step. `fetch` refreshes and prunes remote-tracking refs without
 changing the worktree. `pull` fetches and merges the upstream branch; pass
 `--ff-only` to reject a diverged history instead of creating a merge commit.
-If a merge conflicts, snip aborts it immediately and leaves the library at its
-pre-pull state. `backup` is idempotent. Background automation and all
-Git subcommands are non-interactive. Clone delegates credentials to Git or,
-with `--gh`, to the GitHub CLI; authentication failures fail fast instead of
-waiting for input.
+If a merge conflicts, snip aborts it and leaves the library at its pre-pull
+state. `clone` restores a library (see below).
+
+Git subcommands and background automation never prompt: credentials come from
+Git or, for `clone --gh`, the GitHub CLI, and an authentication failure exits
+immediately.
 
 In the TUI, `Ctrl-g` opens the Git console: `b` backs up, `c` commits, `p`
 pushes, `f` fetches remote status in the background, and `C` enters a custom
@@ -881,12 +869,11 @@ cleanly, reconcile it with Git in the library directory.
 
 ### Restoring a library on another machine
 
-A backed-up library is restored by cloning it and pointing snip at it. The
-second step is separate because `default-library` is your own configuration, not
-part of the library, so it does not travel through Git:
+A backed-up library is restored by cloning it and pointing snip at it
+(`default-library` lives in your config, not in the library):
 
 ```bash
-gh repo clone gitkeniwo/Main.sniplib ~/Main.sniplib
+gh repo clone OWNER/Main.sniplib ~/Main.sniplib
 snip config set default-library ~/Main.sniplib
 ```
 
@@ -897,12 +884,11 @@ UUID, every snippet, the trash, and the tag registry are all in the repository.
 The same restore is available as one command:
 
 ```bash
-snip git clone gitkeniwo/Main.sniplib --gh --set-default
+snip git clone OWNER/Main.sniplib --gh --set-default
 ```
 
-This is a convenience wrapper for cloning and, with `--set-default`, running
-`snip config set default-library`; it is not required. A manually cloned library
-works immediately with `snip --library ~/Main.sniplib`.
+It clones to `~/Main.sniplib` and, with `--set-default`, runs
+`snip config set default-library` for you.
 
 Keep that restored library synchronized with later upstream commits by pulling
 them into its current branch:
@@ -920,7 +906,8 @@ empty). snip recreates them the first time it opens the library, so there is
 nothing to repair by hand.
 
 `snip delete` moves packages into tracked `trash/`. `snip restore` moves them
-back. Permanent deletion requires `snip purge SELECTOR --yes`.
+back. `snip purge ENTRY_ID --yes` deletes permanently; it never prompts, so
+`--yes` is required.
 
 ## Share as a gist
 
@@ -1007,14 +994,15 @@ cargo test --locked --no-default-features
 cargo build --locked --release --all-features
 ```
 
-Man pages are generated from the clap command tree and committed in `man/`.
-Update them after changing CLI help, check that they are current, or preview a
-page locally:
+Man pages, built-in themes, and the key reference are generated and committed
+(`man/`, `assets/themes/`, `docs/keys.md`). Regenerate after changing CLI help,
+themes, or key bindings, check that they are current, or preview a page:
 
 ```bash
 cargo run --locked --all-features --example generate-man
+cargo run --locked --all-features --example generate-themes
+cargo run --locked --all-features --example generate-keys-doc
 cargo run --locked --all-features --example generate-man -- --check
-cargo run --locked --all-features --example generate-man -- --preview
 cargo run --locked --all-features --example generate-man -- --preview snip-create
 ```
 
@@ -1025,7 +1013,7 @@ Recreate it any time with `snip init ./Main.sniplib --name Main`.
 
 | Workflow | |
 |---|---|
-| `CI` | pushes and PRs: fmt, Clippy on both feature sets, tests on Linux (stable, 1.89 MSRV, `--no-default-features`), macOS arm64, and Windows; checks generated man pages and lints their roff |
+| `CI` | pushes and PRs: fmt, Clippy on both feature sets, tests on Linux (stable, 1.89 MSRV, `--no-default-features`), macOS arm64, and Windows; checks generated man pages, themes, and key reference, and lints the roff |
 | `Nix` | pushes and PRs: builds the flake on Linux (x86_64, arm64) and macOS, checks the installed layout, and verifies the hashes in `nix/package.nix` |
 | `Deep tests` | manual: full deterministic suite, importer fixture, watcher regression, coverage |
 | `OBS packaging probe` | manual: rebuilds the openSUSE rpm and the Debian source transform the way OBS does, before a release relies on them |
@@ -1033,7 +1021,9 @@ Recreate it any time with `snip init ./Main.sniplib --name Main`.
 
 ### Releasing
 
-1. Bump `version` in `Cargo.toml`, then rerun
+1. Bump `version` in `Cargo.toml` and the "Written for **snip X.Y.Z**" line in
+   [`skills/snip/SKILL.md`](skills/snip/SKILL.md) (`tests/skill.rs` checks they
+   match), then rerun
    `cargo run --locked --all-features --example generate-man`. The pages embed
    the version, so CI fails without it.
 2. Add the release to [CHANGELOG.md](CHANGELOG.md).

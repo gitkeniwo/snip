@@ -14,7 +14,7 @@ snip\-git \- run Git operations scoped to a library
 \fBsnip git fetch\fR [\fB\-h\fR|\fB\-\-help\fR] 
 \fBsnip git pull\fR [\fB\-\-ff\-only\fR] [\fB\-h\fR|\fB\-\-help\fR] 
 .SH "DESCRIPTION"
-Run Git backup operations scoped to the resolved library. status reports repository availability, dirty files, upstream, and ahead or behind counts. init is idempotent. commit stages and commits library content. backup commits when dirty and pushes when ahead. push retries a push without committing, fetch updates remote\-tracking refs, and pull fetches and merges the configured upstream.
+Run Git backup operations scoped to the resolved library. clone fetches a library from a remote without resolving an existing one; \-\-gh clones through the GitHub CLI and \-\-set\-default records the clone as default_library. status reports the branch, upstream, ahead and behind counts, uncommitted changes, and conflicts. init is idempotent. commit stages and commits library content. backup commits when dirty and pushes when ahead. push retries a push without committing, fetch updates remote\-tracking refs, and pull fetches and merges the configured upstream.
 .PP
 CLI Git commands disable credential prompts and fail fast. They never switch branches. Use \-\-ff\-only with pull to reject divergence instead of creating a merge commit.
 .PP
@@ -97,6 +97,13 @@ Fetch remote status without changing worktree files, then make an idempotent bac
 .nf
 snip git fetch
 snip git backup
+.fi
+.RE
+.PP
+Restore a backed\-up library on another machine and make it the default:
+.RS 4
+.nf
+snip git clone OWNER/Notes.sniplib \-\-gh \-\-set\-default
 .fi
 .RE
 .SH "SEE ALSO"

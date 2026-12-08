@@ -24,7 +24,7 @@ snip\-edit \- modify and organize snippets
 .SH "DESCRIPTION"
 Modify snippet metadata and content, manage fragments, organize physical folders and tags, and normalize package directory names. Mutations use staged filesystem transactions and advisory locking.
 .PP
-Every read reports a BLAKE3 fingerprint computed from the snippet manifest, README, fragments, and notes. For a safe read\-modify\-write, read the current fingerprint and pass it back with \-\-if\-hash. If another writer changed the snippet, snip exits with conflict instead of overwriting it. Carry new_fingerprint from a successful mutation into the next write.
+show, list, and search report a BLAKE3 fingerprint computed from the snippet manifest, README, fragments, and notes. For a safe read\-modify\-write, read the current fingerprint and pass it back with \-\-if\-hash. If another writer changed the snippet, snip exits with conflict instead of overwriting it. Carry new_fingerprint from a successful mutation into the next write.
 .PP
 To change part of a large fragment, pass \-\-lines A:B with \-\-content or \-\-content\-file: only those 1\-based inclusive lines are replaced, using the same range syntax as snip cat \-\-lines, and an empty replacement deletes them. Writing back exactly what cat \-\-lines printed leaves the fragment unchanged. The write is pinned to the fingerprint read for the splice. With \-\-brief, create, edit, and fragment report the brief snippet entry instead of the full snippet, so a write does not echo its text.
 .PP
@@ -62,10 +62,10 @@ Unpin the snippet
 Lock the snippet against mutation
 .TP
 \fB\-\-unlock\fR
-Unlock the snippet
+Unlock the snippet. Needs no \-\-force on its own
 .TP
 \fB\-\-fragment\fR \fI<FRAGMENT>\fR
-Target fragment for structured changes or external editing
+Fragment to change or open: 1\-based index or UUID prefix
 .TP
 \fB\-\-fragment\-title\fR \fI<FRAGMENT_TITLE>\fR
 Replace the selected fragment title
@@ -122,7 +122,7 @@ Bypass fingerprint checks and locked\-snippet protection
 Print help
 .TP
 <\fISELECTOR\fR>
-Snippet title, folder/title, UUID prefix, or package path
+Snippet title, folder/title, UUID prefix, package path, or citation such as 937caecb#2
 .SS "snip fragment"
 Manage snippet fragments
 .TP
@@ -254,7 +254,7 @@ Snippet title, folder/title, UUID prefix, or package path
 <\fIFRAGMENT\fR>
 Fragment 1\-based index or UUID prefix
 .SS "snip folder"
-Manage physical folder paths
+Create, rename, move, and delete folders
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help
@@ -302,7 +302,7 @@ Print help
 <\fIFOLDER\fR>
 Empty folder path to delete
 .SS "snip tag"
-Rename or remove tags across snippets
+List, rename, or delete tags across snippets
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help
@@ -358,6 +358,7 @@ Replace lines 140 to 152 of the first fragment without reading the rest:
 .RS 4
 .nf
 snip cat Greeter \-\-fragment 1 \-\-lines 140:152 > part.txt
+$EDITOR part.txt
 snip edit Greeter \-\-fragment 1 \-\-lines 140:152 \-\-content\-file part.txt \-\-if\-hash "$hash" \-\-brief
 .fi
 .RE
