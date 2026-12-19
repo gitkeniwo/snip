@@ -125,7 +125,8 @@ snip edit 79d92dea --content 'echo hi' --if-hash "$HASH" --brief --output json
 - Deleting: `delete` is soft (trash); `purge --yes` is permanent: ask first.
 - Backing up: `snip git status` before bulk or irreversible changes.
 - Sharing: `snip gist …`; confirm before `--public`, `--new`, or `delete`.
-- Following a remote file (a skill on GitHub, say): `snip subscribe …`. Confirm
+- Following a remote text file: `snip subscribe add <URL> --folder F` (a GitHub
+  page link works), then `status --check` → `diff <id>` → `pull <id>`. Confirm
   before `detach`, `pull --force`, or the `apply` rule.
 - Health: `snip doctor`, `doctor --repair`, `organize --dry-run`.
 
