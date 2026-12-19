@@ -163,6 +163,47 @@ neither plan document was closed out:
 - [ ] Publish through `glab`, reusing the `[[remotes]]` record in `snippet.toml`
   with a second `kind`, alongside the shipped `snip gist` command set.
 
+## Subscriptions
+
+### Subscribe to a remote text file — v1
+
+A subscribed fragment takes its content from a URL: the remote file is the
+source of truth and the local copy is read-only. The content is still stored in
+the library and tracked by its Git history, so a clone works offline and every
+update is an ordinary diff. Everything else about the snippet — folder, tags,
+title, notes, search, sorting — behaves as usual.
+
+- [ ] Per-fragment `subscription` record in `snippet.toml` (URL, content digest,
+  optional update rule). Check times, ETags, and errors stay in `.snip/cache`.
+- [ ] One input, no type to choose: any `https://` text file, GitHub file links,
+  and gists. Public files use `curl`; `gh` is needed only for private ones.
+  UTF-8 text only, size-capped; HTML pages, `http://`, and credentials in URLs
+  are refused. Links pinned to a revision are detected and explained.
+- [ ] `snip subscribe add | attach | detach | status | diff | pull | sync`, plus
+  `list --subscribed`. `pull` always updates; `sync` follows the update rules and
+  is the one to call from an agent hook.
+- [ ] Update rules `manual`, `check` (default), and `apply`: one setting in
+  `config.toml`, overridable per subscription. A file edited locally is reported
+  and never overwritten without `--force`.
+- [ ] TUI: an `S` badge, a `Subscribed` sidebar filter, an add flow that starts
+  from a pasted URL, and a `Ctrl-f` panel with rules, counts, check, diff, and
+  pull. Every action is in the `:` palette and the help panel.
+
+### Subscriptions after v1
+
+In rough order of value:
+
+- [ ] A stable path per snippet for symlinks. Today a retitle or a folder move
+  changes the package path and breaks links such as `~/.claude/skills/*/SKILL.md`.
+- [ ] Subscribe to a directory, such as a skill with its `references/`, keeping
+  its layout. Depends on the stable path.
+- [ ] Upstream history for GitHub files and gists: list revisions, pin one, go
+  back to one.
+- [ ] Keep local changes on top of a subscription with a three-way merge.
+- [ ] More sources: private GitLab, files in any Git repository, `file://`, and
+  text extracted from web pages.
+- Not planned: two-way sync, or a background daemon.
+
 ## Data import
 
 ### SnippetsLab importer audit
