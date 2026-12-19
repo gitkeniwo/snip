@@ -399,7 +399,7 @@ default.
 - **Optional Git backup.** Commit, push, and fetch scoped to the library, with
   an interactive console in the TUI.
 - **Subscriptions.** Let a snippet follow a text file on GitHub or any
-  `https://` URL, with a diff before you update.
+  `https://` URL, with a diff before you update, from the CLI or the TUI.
 - **Agent skill.** [`skills/snip`](skills/snip/SKILL.md) packages the CLI
   contract for coding agents.
 
@@ -431,7 +431,7 @@ the filter; a second `Esc` clears it.
 | `n`, `e`, `d` | create, edit in `$EDITOR`, move to trash |
 | `y` | copy content |
 | `A` | toggle light/dark for this session |
-| `Ctrl-g`, `Ctrl-s` | Git console, gist panel |
+| `Ctrl-g`, `Ctrl-s`, `Ctrl-f` | Git console, gist panel, subscriptions |
 
 Bindings can be changed per mode in `keys.toml`. Run `snip keys list` to see
 the effective map, `snip keys path` to locate the file, or `snip keys export`
@@ -695,7 +695,7 @@ auto_pull = false          # pull once when the TUI starts
 backup_on_quit = false     # commit and push when the TUI quits
 
 [subscribe]
-update = "check"           # manual | check | apply; what `snip subscribe sync` does
+update = "check"           # manual | check | apply; for `subscribe sync` and TUI start
 ```
 
 `SNIP_TUI_THEME` overrides `[tui].theme` (see [Appearance](#appearance)).
@@ -994,6 +994,20 @@ Local edits are never lost silently. `sync` skips a file you changed, and `pull`
 refuses it unless you pass `--force`. If upstream disappears or returns a web
 page, your copy stays as it is. Checking does not touch any tracked file, so the
 library's Git tree stays clean.
+
+**In the TUI**, `Ctrl-f` opens the subscriptions panel. `n` creates a snippet
+from a link and `a` subscribes the selected one; if its text differs from the
+source, you see the diff before anything is replaced. `v` shows what an update
+would change and `Enter` applies exactly that version. `p` pulls the selected
+snippet, `m` switches its rule, `o` and `y` open and copy its link, and `d`
+detaches it. `r` checks and `P` pulls all subscriptions.
+
+The TUI also runs `sync` in the background when it starts, after any automatic
+Git pull; `i` in the panel switches the default rule, and `manual` turns this
+off. While it runs, the `Subscribed` line in the sidebar shows `…`, and `↓2`
+afterwards if two updates are waiting. Subscribed snippets carry `S✓` in the
+list, `S↓` when an update is available, `S+` after a local edit, and `S!` when
+the source has a problem.
 
 **Symlinks.** An update keeps the file's path, so you can link to it from
 wherever another tool expects it:

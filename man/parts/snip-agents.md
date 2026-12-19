@@ -35,7 +35,7 @@ Read the current record before replacing content. Assert its fingerprint with --
 
 Search results can supply a fingerprint directly for metadata changes. Replacing content still requires reading the content being overwritten.
 
-When subscribed is true, one fragment follows a remote file. Replacing its content is a conflict that --force does not bypass: change it upstream, or ask before running snip subscribe detach. subscribe pull and sync emit one result per subscription, with an action to branch on; pull fails if any item failed and sync does not. See snip-subscribe(1).
+When subscribed is true, one fragment follows a remote file. Replacing its content is a conflict that --force does not bypass: change it upstream, or ask before running snip subscribe detach. subscribe pull and sync emit one result per subscription, with an action to branch on; pull fails if any item failed and sync does not. Starting the TUI runs the same sync in the background, so a subscription whose rule is apply can change while a person has it open; --if-hash detects that. See snip-subscribe(1).
 
 %%CONTENT INPUT
 Content, notes, and READMEs accept inline flags or corresponding --*-file paths. A path of - reads UTF-8 from standard input. The inline and file forms conflict. Commands that would launch an editor require a terminal and fail fast under automation.
