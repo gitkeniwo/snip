@@ -634,6 +634,39 @@ fn config_binds_default_library_and_supplies_create_defaults() {
         .success()
         .stdout(predicate::str::contains("auto_pull = false"));
 
+    // The dotted TOML path is accepted as well as the canonical hyphenated key.
+    for (arguments, expected) in [
+        (
+            &["config", "set", "subscribe.update", "manual"][..],
+            "update = \"manual\"",
+        ),
+        (
+            &["config", "set", "subscribe-update", "apply"],
+            "update = \"apply\"",
+        ),
+        (
+            &["config", "unset", "subscribe.update"],
+            "update = \"check\"",
+        ),
+    ] {
+        Command::cargo_bin("snip")
+            .unwrap()
+            .env("XDG_CONFIG_HOME", &config_home)
+            .args(arguments)
+            .assert()
+            .success()
+            .stdout(predicate::str::contains(expected));
+    }
+    Command::cargo_bin("snip")
+        .unwrap()
+        .env("XDG_CONFIG_HOME", &config_home)
+        .args(["config", "set", "subscribe.update", "hourly"])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains(
+            "subscribe-update must be manual, check, or apply",
+        ));
+
     Command::cargo_bin("snip")
         .unwrap()
         .current_dir(temporary.path())

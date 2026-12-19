@@ -1252,3 +1252,27 @@ fn invalid_subscriptions_stay_readable_block_writes_and_reach_doctor() {
     assert!(!report.ok);
     assert!(report.errors.iter().any(|error| error.contains("hourly")));
 }
+
+#[test]
+fn subscribe_config_defaults_to_check_and_keeps_unknown_fields() {
+    let temporary = tempfile::tempdir().unwrap();
+    let path = temporary.path().join("config.toml");
+    assert_eq!(
+        AppConfig::default().subscribe_update(),
+        snip::UpdateRule::Check
+    );
+    fs::write(
+        &path,
+        "schema_version = 1\n\n[subscribe]\nupdate = \"manual\"\nfuture = 1\n",
+    )
+    .unwrap();
+    let config = AppConfig::load_from(&path).unwrap();
+    assert_eq!(config.subscribe_update(), snip::UpdateRule::Manual);
+    config.save_to(&path).unwrap();
+    let saved = fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("update = \"manual\""));
+    assert!(saved.contains("future = 1"));
+    fs::write(&path, "schema_version = 1\n\n[subscribe]\n").unwrap();
+    let config = AppConfig::load_from(&path).unwrap();
+    assert_eq!(config.subscribe_update(), snip::UpdateRule::Check);
+}

@@ -23,7 +23,7 @@ pub mod tui;
 
 pub use config::{
     AppConfig, ColorSetting, EditorCwdSetting, GitConfig, OutputSetting, PreviewRenderSetting,
-    TuiConfig, TuiDensitySetting, TuiThemeSetting, config_path,
+    SubscribeConfig, TuiConfig, TuiDensitySetting, TuiThemeSetting, config_path,
 };
 pub use domain::{
     CatalogSnapshot, ChangeSet, Fingerprint, Fragment, FragmentManifest, LibraryManifest,
