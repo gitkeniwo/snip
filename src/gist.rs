@@ -103,6 +103,7 @@ pub fn find(snippet: &Snippet) -> Option<&RemoteRecord> {
 pub fn push(library: &Library, selector: &str, options: &PushOptions) -> Result<PushOutcome> {
     let _lock = library.lock()?;
     let snippet = library.resolve_one(selector)?;
+    ensure_not_subscribed(&snippet)?;
     if let Some(hash) = &options.if_hash {
         ensure_hash(&snippet, Some(&Fingerprint::expected(hash)?))?;
     }
@@ -187,6 +188,7 @@ pub fn push(library: &Library, selector: &str, options: &PushOptions) -> Result<
 pub fn attach(library: &Library, selector: &str, gist: &str) -> Result<Snippet> {
     let _lock = library.lock()?;
     let snippet = library.resolve_one(selector)?;
+    ensure_not_subscribed(&snippet)?;
     if let Some(existing) = find(&snippet) {
         return Err(SnipError::conflict(format!(
             "snippet {} is already linked to gist {}",
@@ -206,6 +208,18 @@ pub fn attach(library: &Library, selector: &str, gist: &str) -> Result<Snippet> 
         None,
     );
     write_record(library, &snippet, &record)
+}
+
+/// A snippet either follows an upstream or is published, never both.
+fn ensure_not_subscribed(snippet: &Snippet) -> Result<()> {
+    if let Some((_, subscription)) = snippet.subscribed_fragment() {
+        return Err(SnipError::conflict(format!(
+            "snippet {} is subscribed to {} and cannot be linked to a gist",
+            snippet.title, subscription.url
+        ))
+        .with_hint("run snip subscribe detach <selector> first"));
+    }
+    Ok(())
 }
 
 pub fn detach(library: &Library, selector: &str) -> Result<(Snippet, RemoteRecord)> {
