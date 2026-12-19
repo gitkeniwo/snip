@@ -9,8 +9,8 @@ use snip::external_editor::{
 };
 use snip::service::{
     CreateOptions, EditOptions, FragmentAddOptions, FragmentEditOptions, add_fragment,
-    create_snippet, delete_snippet, edit_fragment, edit_snippet, remove_fragment, reorder_fragment,
-    replace_manifest_text,
+    create_snippet, delete_snippet, edit_fragment, edit_snippet, ensure_content_editable,
+    remove_fragment, reorder_fragment, replace_manifest_text,
 };
 use std::fs;
 use std::io::{self, IsTerminal, Read, Write};
@@ -89,6 +89,10 @@ pub fn command_edit(
     } else {
         let (snippet, fragment) =
             library.resolve_one_with_fragment(&args.selector, args.fragment.as_deref())?;
+        // Before the terminal check and the editor, so nothing is typed in vain.
+        if !edit_has_structured_changes(args) && edits_content(args) {
+            ensure_content_editable(&snippet, fragment.as_deref())?;
+        }
         let mut resolved = args.clone();
         resolved.selector = snippet.id.to_string();
         resolved.fragment = fragment;
@@ -277,6 +281,9 @@ fn edit_external(
         }
         Err(error) => return Err(error),
     };
+    if edits_content(args) {
+        ensure_content_editable(&original, args.fragment.as_deref())?;
+    }
     let expected = fingerprint(args.optimistic.if_hash.as_deref())?
         .unwrap_or_else(|| original.fingerprint.clone());
     if !original.fingerprint.0.starts_with(&expected.0) {
@@ -508,6 +515,11 @@ fn read_optional_file(path: Option<&str>) -> Result<Option<String>> {
     fs::read_to_string(path)
         .map(Some)
         .map_err(|error| SnipError::io(format!("cannot read {path:?}: {error}")))
+}
+
+/// Whether the external editor would open a fragment's content.
+fn edits_content(args: &EditArgs) -> bool {
+    !(args.metadata_editor || args.readme_editor || args.note_editor)
 }
 
 fn edit_has_create_incompatible_changes(args: &EditArgs) -> bool {
