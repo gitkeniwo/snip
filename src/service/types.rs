@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use uuid::Uuid;
 
-use crate::domain::{Fingerprint, SourceMetadata};
+use crate::domain::{Fingerprint, SourceMetadata, SubscriptionRecord};
 
 #[derive(Clone, Debug, Default)]
 pub struct CreateOptions {
@@ -14,6 +14,10 @@ pub struct CreateOptions {
     pub language: String,
     pub source_language: Option<String>,
     pub fragment_title: Option<String>,
+    /// Names the managed file, which is otherwise named after `title`.
+    pub file_title: Option<String>,
+    /// Marks the fragment as following a remote file that `content` came from.
+    pub subscription: Option<SubscriptionRecord>,
     pub content: String,
     pub note: Option<String>,
     pub readme: Option<String>,

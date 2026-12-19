@@ -30,6 +30,7 @@ pub static PAGES: &[(&str, &[u8])] = &[
     ("snip-restore.1", include_bytes!("../../man/snip-restore.1")),
     ("snip-search.1", include_bytes!("../../man/snip-search.1")),
     ("snip-show.1", include_bytes!("../../man/snip-show.1")),
+    ("snip-subscribe.1", include_bytes!("../../man/snip-subscribe.1")),
     ("snip-tag.1", include_bytes!("../../man/snip-tag.1")),
     ("snip-theme.1", include_bytes!("../../man/snip-theme.1")),
     ("snip-theme.5", include_bytes!("../../man/snip-theme.5")),

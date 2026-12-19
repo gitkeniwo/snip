@@ -39,7 +39,8 @@ Runs on Linux, macOS, and Windows.
 - [AI agent skills](#ai-agent-skills) · [Configuration](#configuration)
 - [Files are the database](#files-are-the-database) · [Preview and editing](#preview-and-editing)
 - [SnippetsLab migration](#snippetslab-migration) · [Git backup and deletion](#git-backup-and-deletion)
-- [Share as a gist](#share-as-a-gist) · [Manual pages](#manual-pages) · [Shell completion](#shell-completion)
+- [Share as a gist](#share-as-a-gist) · [Follow remote files](#follow-remote-files)
+- [Manual pages](#manual-pages) · [Shell completion](#shell-completion)
 - [Development](#development) · [License](#license)
 
 ## Installation
@@ -397,6 +398,8 @@ default.
   content, and notes.
 - **Optional Git backup.** Commit, push, and fetch scoped to the library, with
   an interactive console in the TUI.
+- **Subscriptions.** Let a snippet follow a text file on GitHub or any
+  `https://` URL, with a diff before you update.
 - **Agent skill.** [`skills/snip`](skills/snip/SKILL.md) packages the CLI
   contract for coding agents.
 
@@ -653,6 +656,7 @@ snip config set git-auto-commit-interval 15
 snip config set git-auto-push true
 snip config set git-auto-pull true
 snip config set git-backup-on-quit true
+snip config set subscribe.update check
 snip config unset default-folder
 ```
 
@@ -689,6 +693,9 @@ auto_commit_interval = 0   # minutes; 0 disables automatic Git operations
 auto_push = false          # push unpushed commits in the background
 auto_pull = false          # pull once when the TUI starts
 backup_on_quit = false     # commit and push when the TUI quits
+
+[subscribe]
+update = "check"           # manual | check | apply; what `snip subscribe sync` does
 ```
 
 `SNIP_TUI_THEME` overrides `[tui].theme` (see [Appearance](#appearance)).
@@ -948,6 +955,73 @@ publishes or updates, `y` copies the link, `o` opens it in a browser, and `a`,
 `P`, `d`, and `x` confirm first. Published snippets carry `G✓` in the list and
 preview header, or `G+` once you have edited since publishing. Unpublished
 snippets carry no marker.
+
+## Follow remote files
+
+`snip subscribe` keeps a fragment up to date with a text file somewhere else,
+such as an agent skill on GitHub. The file is stored in your library like any
+other, so it is searchable, backed up by Git, and available offline, but its
+content is read-only. Paste the link from the browser:
+
+```bash
+snip subscribe add https://github.com/o/r/blob/main/skills/audit/SKILL.md --folder Skills
+snip subscribe status --check    # ask upstream; writes nothing to your snippets
+snip subscribe diff audit        # what would change
+snip subscribe pull audit        # update it
+snip list --subscribed
+```
+
+GitHub pages, raw links, gists (`--file` picks one of several files), and any
+other `https://` URL that returns text all work. snip fetches with `curl`, and
+uses `gh` for private GitHub repositories if you are logged in. `attach` makes
+an existing one-fragment snippet follow a URL, and `detach` turns a subscription
+back into an ordinary, editable snippet.
+
+`snip subscribe sync` goes through all subscriptions and follows each one's
+update rule:
+
+| Rule | `sync` |
+| --- | --- |
+| `manual` | leaves it alone |
+| `check` (default) | reports that an update is available |
+| `apply` | writes the update |
+
+Set the default with `snip config set subscribe.update <rule>`, and override it
+with `snip subscribe rule <selector> <rule>`. Use `apply` only for sources you
+trust: it writes whatever upstream publishes, without showing it to you.
+
+Local edits are never lost silently. `sync` skips a file you changed, and `pull`
+refuses it unless you pass `--force`. If upstream disappears or returns a web
+page, your copy stays as it is. Checking does not touch any tracked file, so the
+library's Git tree stays clean.
+
+**Symlinks.** An update keeps the file's path, so you can link to it from
+wherever another tool expects it:
+
+```bash
+mkdir -p ~/.claude/skills/audit
+ln -s "$(snip path audit --fragment 1)" ~/.claude/skills/audit/SKILL.md
+```
+
+Moving or retitling the snippet changes the path and breaks such a link. So do
+renaming its folder, `snip organize`, and changing the fragment's language.
+
+**Session-start hook.** To refresh subscriptions whenever a coding agent starts,
+run `sync` from its hook. For Claude Code, in `~/.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "snip subscribe sync" }] }
+    ]
+  }
+}
+```
+
+`sync` exits 0 when a source fails or the network is down, so it does not
+disturb the session. It prints one summary line, plus a line for each
+subscription that needs attention.
 
 ## Manual pages
 

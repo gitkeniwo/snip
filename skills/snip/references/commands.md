@@ -12,6 +12,7 @@ file is for looking up a specific flag or field name.
 - [Trash](#trash) — `delete`, `trash`, `restore`, `purge`
 - [Maintenance](#maintenance) — `doctor`, `organize`, `init`, `import`, `git`
 - [Publishing](#publishing) — `gist`
+- [Subscriptions](#subscriptions) — `subscribe`
 - [Other](#other) — `open`, `config`, `keys`, `theme`, `man`, `completion`, `tui`
 - [JSON payload shapes](#json-payload-shapes)
 
@@ -45,11 +46,12 @@ each a valid selector.
 ## Reading
 
 ### `snip list`
-`--folder <FOLDER>` `--no-subfolders` `--tag <TAG>` `--sort modified|title|created` `--brief`
+`--folder <FOLDER>` `--no-subfolders` `--tag <TAG>` `--subscribed` `--sort modified|title|created` `--brief`
 
 Returns an array of snippet summaries (no content). `--sort` defaults to
 `modified` (newest first); `manual` no longer exists. Pinned snippets sort first
-in every mode. `--brief` returns compact rows instead (see
+in every mode. `--subscribed` keeps only snippets that follow a remote file.
+`--brief` returns compact rows instead (see
 [Brief list row](#brief-list-row-list---brief)).
 
 ### `snip search <QUERY>`
@@ -164,6 +166,9 @@ humans: a bare `edit` with no structured flag, plus `--metadata-editor`,
 `--readme-editor`, and `--note-editor`. Each checks for a terminal first and
 exits with `usage_error` when there is none, so they fail fast instead of
 blocking — but pass a structured flag to actually get work done.
+
+The content of a subscribed fragment cannot be edited, not even with `--force`
+(`conflict`, 4); everything else about the snippet can.
 
 ### `snip fragment <SUBCOMMAND>`
 
@@ -297,6 +302,38 @@ on a linked snippet is a `conflict` (4); an un-publishable payload is a
   anything but `y`; under `--output json` `--yes` is required.
 - `snip gist open <SELECTOR>` — open the gist in a browser. Prints nothing.
 
+## Subscriptions
+
+`snip subscribe` makes a fragment follow a text file at an `https://` URL. The
+record is in `snippet.toml` (see [data-model.md](data-model.md)). Files are
+fetched with `curl`, or `gh` for private GitHub repositories.
+
+- `snip subscribe add <URL> [--file <NAME>] [--title <T>] [--folder <F>]
+  [--tag <T>]… [--update manual|check|apply]` — create a snippet from a GitHub
+  file page, raw link, gist, or other URL. Titles and language come from the
+  file. A gist with several files is a `usage_error` whose `hint` lists them;
+  pick one with `--file`.
+- `snip subscribe attach <SELECTOR> <URL> [--file <NAME>] [--update <RULE>]
+  [--if-hash <HASH>] [--force]` — the same for an existing snippet with exactly
+  one fragment. Differing content is a `conflict` (4); `--force` replaces it.
+- `snip subscribe detach <SELECTOR>` — stop following; the content stays and
+  becomes editable.
+- `snip subscribe status [<SELECTOR>|--all] [--check]` — all subscriptions
+  unless one is named. Offline unless `--check`, which asks upstream.
+- `snip subscribe diff <SELECTOR>` — fetch upstream and compare. Writes nothing.
+- `snip subscribe pull (<SELECTOR>… | --all) [--force]` — update now, whatever
+  the rule. Locally edited or locked snippets fail without `--force`, which
+  discards the edits. Exits non-zero if any item failed.
+- `snip subscribe sync` — follow each rule: `manual` is skipped, `check` only
+  reports, `apply` writes. Skips edited and locked snippets. Exits 0 even when
+  items fail, so read the results.
+- `snip subscribe rule <SELECTOR> manual|check|apply|inherit` — `inherit`
+  follows the `subscribe.update` config key (default `check`).
+
+Updates keep file paths, so symlinks to a subscribed file survive them. Moving
+or retitling the snippet, renaming its folder, `organize`, and a language change
+do not: they break such links.
+
 ## Other
 
 - `snip open <SELECTOR>` — hand a managed path to an application. Same target
@@ -353,6 +390,7 @@ on a linked snippet is a `conflict` (4); an un-publishable payload is a
   "fragments": 1,
   "pinned": false,
   "locked": false,
+  "subscribed": false,
   "created_at": "2026-07-23T21:17:18.899871Z",
   "modified_at": "2026-07-23T21:17:18.900428Z",
   "fingerprint": "472697ff761e33cf…",
@@ -514,6 +552,42 @@ line.
 { "action": "attached", "snippet": { "…" }, "gist": { "…" } }
 ```
 `action` is `attached`, `detached`, or `deleted`.
+
+### Subscription result (`subscribe pull`, `sync`)
+```json
+{
+  "id": "79d92dea-277b-453f-86e5-2f2fbbfd0f06",
+  "title": "audit", "folder": "Skills",
+  "url": "https://github.com/o/r/blob/main/skills/audit/SKILL.md",
+  "action": "failed", "state": "edited",
+  "reason": "edited", "message": "the local content was modified", "hint": "…"
+}
+```
+Always an array, also for one selector; under `jsonl`, one object per line as
+each is known. `action` is `updated`, `unchanged`, `update_available`, `skipped`,
+or `failed`. `state` is `current`, `update`, `edited`, or `problem`. `reason`,
+`message`, and `hint` appear only when they apply; `reason` is `manual`,
+`locked`, `edited`, `already_matches`, `upstream_changed`, `local_changed`,
+`upstream_problem`, `unreachable`, `cancelled`, or `error`. A failed `pull`
+prints these on stdout and the error on stderr.
+
+### Subscription status (`subscribe status`)
+Fields: `id`, `title`, `folder`, `fragment` (1-based), `url`, `source`, `state`,
+`rule` (`null` when inherited), `effective_rule`, `locked`, `digest`,
+`upstream_digest`, `checked_at`, `via` (`curl` or `gh`), `problem`, `last_error`.
+One object for a selector, otherwise an array.
+
+### Subscription diff (`subscribe diff`)
+`id`, `title`, `url`, `state`, `digest`, `upstream_digest`, `added`, `removed`,
+and `hunks`: `old_start`, `old_lines`, `new_start`, `new_lines`, and `lines` of
+`kind` (`context`, `removed`, `added`), `text`, `old_line`, and `new_line`. From
+local to upstream; `hunks` is empty when they are equal.
+
+### Other subscription changes
+`add` and `attach` return `action` (`created`, `attached`), `snippet`,
+`subscription`, `path` (the file to link to), and `fingerprint`. `detach` returns
+the same without `path`. `rule` returns `action` (`updated`, `unchanged`), `id`,
+`title`, `rule`, `effective_rule`, and `fingerprint`.
 
 ### Error (any command)
 ```json

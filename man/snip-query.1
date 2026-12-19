@@ -4,7 +4,7 @@
 .SH "NAME"
 snip\-query \- query and inspect snippets without modifying them
 .SH "SYNOPSIS"
-\fBsnip list\fR [\fB\-\-folder\fR] [\fB\-\-no\-subfolders\fR] [\fB\-\-tag\fR] [\fB\-\-sort\fR] [\fB\-\-brief\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+\fBsnip list\fR [\fB\-\-folder\fR] [\fB\-\-no\-subfolders\fR] [\fB\-\-tag\fR] [\fB\-\-subscribed\fR] [\fB\-\-sort\fR] [\fB\-\-brief\fR] [\fB\-h\fR|\fB\-\-help\fR] 
 \fBsnip search\fR [\fB\-\-regex\fR] [\fB\-\-folder\fR] [\fB\-\-no\-subfolders\fR] [\fB\-\-tag\fR] [\fB\-\-field\fR] [\fB\-C\fR|\fB\-\-context\fR] [\fB\-m\fR|\fB\-\-limit\fR] [\fB\-\-brief\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIQUERY\fR> 
 \fBsnip show\fR [\fB\-\-outline\fR] [\fB\-\-max\-bytes\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fISELECTOR\fR> 
 \fBsnip cat\fR [\fB\-\-fragment\fR] [\fB\-\-lines\fR] [\fB\-\-max\-bytes\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fISELECTOR\fR> 
@@ -19,7 +19,7 @@ A snippet selector is resolved as a package path relative to snippets, a UUID pr
 .PP
 A citation is a snippet UUID prefix followed by # and a fragment selector, such as 937caecb#2 or 937caecb#0a1b2c3d. show opens the whole snippet and marks the cited fragment, adding cited_fragment to its JSON; cat, path, open, and edit act on that fragment, exactly as \-\-fragment would, and giving both is a usage error. path and open also reject the #n part when \-\-readme or \-\-metadata is given. Commands that act on a whole snippet reject the #n part. A selector that resolves as written still wins, so titles and paths containing # keep working. The list, show, and search JSON rows carry a citation field holding the shortest prefix, at least eight hexadecimal digits, that is unique among live snippets.
 .PP
-For list and search, \-\-folder includes the named folder and all descendants. Add \-\-no\-subfolders for only the direct folder, and pass \-\-folder "" for Uncategorized. Folder matching is case\-insensitive on complete path components. \-\-tag restricts results to one tag.
+For list and search, \-\-folder includes the named folder and all descendants. Add \-\-no\-subfolders for only the direct folder, and pass \-\-folder "" for Uncategorized. Folder matching is case\-insensitive on complete path components. \-\-tag restricts results to one tag. list \-\-subscribed restricts results to snippets that follow a remote file; see snip\-subscribe(1).
 .PP
 For agents with a limited context budget, opt\-in flags keep reads small. search \-\-brief returns one row per snippet with its size in bytes, short fingerprint, and matched fragments, and no content; list \-\-brief returns compact rows; show \-\-outline returns fragments with language, bytes, and line counts but no text, and show \-\-max\-bytes N returns text up to a byte budget. cat accepts \-\-lines A:B and \-\-max\-bytes N to print a slice. Cuts always land on a line boundary unless a single line exceeds the budget. cat reports truncation on standard error and keeps standard output as raw bytes. In JSON output, the brief, outline, and max\-bytes shapes are compact one\-line JSON. Without \-\-fragment, cat prints fragment 1 and, when the snippet has more, writes a note to standard error.
 .PP
@@ -38,6 +38,9 @@ Restrict \-\-folder to that folder alone, excluding its subfolders
 .TP
 \fB\-\-tag\fR \fI<TAG>\fR
 Restrict results to snippets carrying this tag
+.TP
+\fB\-\-subscribed\fR
+Restrict results to snippets that follow a remote file
 .TP
 \fB\-\-sort\fR \fI<SORT>\fR [default: modified]
 Order of the listing. Pinned snippets always come first

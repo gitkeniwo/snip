@@ -29,7 +29,8 @@ one content file, 1-based, ordered. **note** = Markdown on one fragment;
 (`Data/Queries`); Uncategorized = `""`. **fingerprint** = BLAKE3 over the whole
 snippet, computed on read; the concurrency token. **locked** snippets refuse
 writes (`conflict`, exit 4, message says "locked"): ask the user before
-unlocking. Full table: `references/workflows.md`.
+unlocking. **subscribed** snippets follow a remote file: that fragment's content
+is read-only, even with `--force`. Full table: `references/workflows.md`.
 
 ## Library and selectors
 
@@ -124,6 +125,8 @@ snip edit 79d92dea --content 'echo hi' --if-hash "$HASH" --brief --output json
 - Deleting: `delete` is soft (trash); `purge --yes` is permanent: ask first.
 - Backing up: `snip git status` before bulk or irreversible changes.
 - Sharing: `snip gist …`; confirm before `--public`, `--new`, or `delete`.
+- Following a remote file (a skill on GitHub, say): `snip subscribe …`. Confirm
+  before `detach`, `pull --force`, or the `apply` rule.
 - Health: `snip doctor`, `doctor --repair`, `organize --dry-run`.
 
 ## Errors
@@ -131,7 +134,7 @@ snip edit 79d92dea --content 'echo hi' --if-hash "$HASH" --brief --output json
 JSON errors: `{"error":{"code","message","hint"?}}`; a `hint` says what to do
 next. `io_error` 1 · `usage_error` 2 (fix the command) · `no_library`/`not_found`
 3 (set the library; pick a `hint` candidate or list to find the real selector) ·
-`conflict` 4 (re-read; or the snippet is locked) · `validation_error` 5
+`conflict` 4 (re-read; or the snippet is locked or subscribed) · `validation_error` 5
 (`snip doctor`).
 
 ## Reference

@@ -209,6 +209,22 @@ const PAGES: &[PageSpec] = &[
         "parts/snip-gist.md",
     ),
     page(
+        "snip-subscribe",
+        "keep fragments up to date with remote text files",
+        &[
+            &["subscribe"],
+            &["subscribe", "add"],
+            &["subscribe", "attach"],
+            &["subscribe", "detach"],
+            &["subscribe", "status"],
+            &["subscribe", "diff"],
+            &["subscribe", "pull"],
+            &["subscribe", "sync"],
+            &["subscribe", "rule"],
+        ],
+        "parts/snip-subscribe.md",
+    ),
+    page(
         "snip-man",
         "install, inspect, and export manual pages",
         &[
