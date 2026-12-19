@@ -4,6 +4,8 @@ use ratatui::text::{Line, Span};
 use super::selection::text_width;
 use super::theme::TuiTheme;
 use super::widgets;
+use crate::keys::{Keymap, Mode};
+use crate::tui::command::CommandId;
 
 pub fn title_line(name: &str, theme: TuiTheme) -> Line<'static> {
     Line::from(Span::styled(
@@ -43,6 +45,24 @@ pub fn key_value(key: &str, value: String, width: usize, theme: TuiTheme) -> Lin
         Span::styled(key, Style::default().fg(theme.muted)),
         Span::styled(value, Style::default().fg(theme.bar_fg)),
     ])
+}
+
+/// Every chord of some commands, or a dash when they have none.
+pub(super) fn binding_label(keymap: &Keymap, bindings: &[(Mode, CommandId)]) -> String {
+    let mut labels = Vec::new();
+    for (mode, command) in bindings {
+        for chord in keymap.chords_for(&[*mode], *command) {
+            let label = chord.display();
+            if !labels.contains(&label) {
+                labels.push(label);
+            }
+        }
+    }
+    if labels.is_empty() {
+        "—".to_owned()
+    } else {
+        labels.join(" / ")
+    }
 }
 
 #[cfg(test)]

@@ -3,11 +3,11 @@ use ratatui::text::{Line, Span, Text};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
-use crate::keys::{Keymap, Mode};
+use crate::keys::Mode;
 use crate::tui::command::CommandId;
 
 use super::super::app::App;
-use super::super::panel_text::{key_value, section};
+use super::super::panel_text::{binding_label, key_value, section};
 use super::super::theme::TuiTheme;
 use super::super::widgets;
 use super::GistBadge;
@@ -259,21 +259,4 @@ fn close_footer(app: &App) -> Line<'static> {
         Span::styled("  close", Style::default().fg(app.theme.muted)),
     ])
     .centered()
-}
-
-fn binding_label(keymap: &Keymap, bindings: &[(Mode, CommandId)]) -> String {
-    let mut labels = Vec::new();
-    for (mode, command) in bindings {
-        for chord in keymap.chords_for(&[*mode], *command) {
-            let label = chord.display();
-            if !labels.contains(&label) {
-                labels.push(label);
-            }
-        }
-    }
-    if labels.is_empty() {
-        "—".to_owned()
-    } else {
-        labels.join(" / ")
-    }
 }
