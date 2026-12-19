@@ -84,6 +84,19 @@ hashes the payload that was sent, not the snippet, so recording the entry does
 not immediately invalidate it — that is what lets `snip gist status` answer
 offline. Never hand-edit these; use `snip gist attach`/`detach`.
 
+A fragment that follows a remote file has a table right after its own fields:
+
+```toml
+[fragments.subscription]
+url = "https://github.com/o/r/blob/main/skills/audit/SKILL.md"
+digest = "…"          # BLAKE3 of the content last taken from upstream
+update = "check"      # optional; absent follows the config
+```
+
+At most one per snippet, and never beside a gist. Writing to that fragment's
+file marks the subscription as edited and stops updates to it. Use
+`snip subscribe` rather than editing the table.
+
 **Unknown TOML fields must survive a read-modify-write.** snip preserves fields
 it does not recognize so newer versions and other tools can coexist. If you
 rewrite a manifest yourself, preserve them too.
