@@ -1,4 +1,4 @@
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use super::selection::text_width;
@@ -18,6 +18,11 @@ pub fn title_line(name: &str, theme: TuiTheme) -> Line<'static> {
 }
 
 pub fn section(label: &str, width: usize, theme: TuiTheme) -> Line<'static> {
+    section_in(label, width, theme.accent_alt, theme)
+}
+
+/// A [`section`] whose label takes a panel's own colour.
+pub fn section_in(label: &str, width: usize, color: Color, theme: TuiTheme) -> Line<'static> {
     // Two cells, so the label starts in the same column as the indented
     // key/value and checkbox rows beneath it.
     let prefix = "─ ";
@@ -27,9 +32,7 @@ pub fn section(label: &str, width: usize, theme: TuiTheme) -> Line<'static> {
         Span::styled(prefix, Style::default().fg(theme.rule)),
         Span::styled(
             label.to_owned(),
-            Style::default()
-                .fg(theme.accent_alt)
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(color).add_modifier(Modifier::BOLD),
         ),
         Span::styled(
             format!(" {}", "─".repeat(suffix_width)),

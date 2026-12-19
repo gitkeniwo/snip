@@ -237,6 +237,15 @@ impl App {
 pub(crate) fn rule_text(rule: Option<UpdateRule>, default: UpdateRule) -> String {
     match rule {
         Some(rule) => rule.label().to_owned(),
-        None => format!("follow config ({})", default.label()),
+        None => format!("same as library ({})", default.label()),
+    }
+}
+
+/// What a rule does on startup, in a few words.
+pub(crate) fn rule_summary(rule: UpdateRule) -> &'static str {
+    match rule {
+        UpdateRule::Manual => "do nothing until you check or update",
+        UpdateRule::Check => "look for updates, leave files alone",
+        UpdateRule::Apply => "look for updates and write them",
     }
 }

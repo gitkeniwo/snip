@@ -1,6 +1,6 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Padding, Paragraph};
 
@@ -16,7 +16,7 @@ pub fn draw_subscribe(frame: &mut Frame<'_>, area: Rect, app: &mut App) {
     if app.subscribe.direct {
         return draw_fetching(frame, area, app);
     }
-    let popup_width = 64.min(area.width);
+    let popup_width = 68.min(area.width);
     // Two border cells plus the padding on each side.
     let side = if popup_width < 50 { 1 } else { 4 };
     let content_width = usize::from(popup_width.saturating_sub(2 + 2 * side));
@@ -30,10 +30,18 @@ pub fn draw_subscribe(frame: &mut Frame<'_>, area: Rect, app: &mut App) {
     frame.render_widget(Clear, popup);
     widgets::fill_surface(frame, popup, app.theme);
     let mut block = Block::default()
-        .title(Line::from(" Subscriptions ").centered())
+        .title(
+            Line::from(" Subscriptions ")
+                .style(
+                    Style::default()
+                        .fg(app.theme.subscribe)
+                        .add_modifier(Modifier::BOLD),
+                )
+                .centered(),
+        )
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(app.theme.accent))
+        .border_style(Style::default().fg(app.theme.subscribe))
         .padding(Padding::horizontal(side));
     if app.subscribe.scroll < hidden {
         block = block.title_bottom(Line::from(" ↓ more ").right_aligned());

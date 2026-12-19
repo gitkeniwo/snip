@@ -346,18 +346,22 @@ fn panel_shows_the_verdict_the_snippet_and_the_library() {
             &[
                 " Subscriptions ",
                 "● everything is up to date",
-                "2 subscribed · 2 current",
+                "2 subscribed",
                 "─ THIS SNIPPET ─",
                 "title       guide",
                 "S✓ current",
                 "source      o/r  docs/guide.md",
-                "rule        follow config (check)",
+                "rule        same as library (check)",
                 "u  update",
                 "c  check",
                 "D  diff",
                 "d  detach",
                 "─ LIBRARY ─",
-                "i  on start   ( ) manual  (•) check  ( ) apply",
+                "─ SYNC ON STARTUP ─",
+                "i  change",
+                "[ ] manual  do nothing until you check or update",
+                "[x] check   look for updates, leave files alone",
+                "[ ] apply   look for updates and write them",
                 "last check",
                 "C  check all",
                 "C  check all   U  update all   n  new from url",
@@ -398,7 +402,14 @@ fn panel_fits_narrow_and_short_terminals() {
             &["THIS SNIPPET", "LIBRARY", "u  update", "check all"],
         );
     }
-    session.sees(36, 40, &["i  on start  check"]);
+    // Narrow panels wrap the explanation and keep every rule name.
+    for width in [30, 36] {
+        session.sees(
+            width,
+            48,
+            &["i  change", "[ ] manual", "[x] check", "[ ] apply", "until"],
+        );
+    }
 
     // Too short for everything: the rest can be scrolled to.
     session.sees(64, 14, &["THIS SNIPPET", "↓ more"]);
@@ -452,7 +463,7 @@ fn rules_cycle_and_the_startup_rule_is_saved() {
         let stored = world.library.resolve_one(&skill.id.to_string()).unwrap();
         assert_eq!(stored.subscribed_fragment().unwrap().1.rule(), expected);
     }
-    assert_eq!(session.status().0, "update rule: follow config (check)");
+    assert_eq!(session.status().0, "update rule: same as library (check)");
     assert_eq!(session.app.preview_scroll, 3);
 
     std::fs::write(
@@ -808,6 +819,30 @@ fn a_locked_snippet_cannot_be_attached_or_pulled() {
         );
         assert!(session.app.modal.is_none() && session.app.subscribe.run.is_none());
     }
+}
+
+#[test]
+fn the_panel_counts_what_differs_and_explains_a_snippets_own_rule() {
+    let world = World::new();
+    let own = world.subscribe("guide.md", "one\n", Some(UpdateRule::Apply));
+    let edited = world.subscribe("edited.md", "one\n", None);
+    world.subscribe("same.md", "one\n", None);
+    world.edit_on_disk(&edited, "mine\n");
+    let mut session = world.session();
+    session.select(&own);
+    session.ctrl('f');
+    session.sees(
+        100,
+        40,
+        &[
+            "3 subscribed",
+            "  1 edited",
+            "rule        apply  look for updates and write them",
+        ],
+    );
+    let screen = session.screen(100, 40).join("\n");
+    assert!(!screen.contains("2 current") && !screen.contains("subscribed ·"));
+    session.sees(48, 48, &["rule        apply"]);
 }
 
 // ---------------------------------------------------------------------------

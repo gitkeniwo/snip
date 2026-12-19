@@ -6,11 +6,12 @@ use crate::domain::UpdateRule;
 use crate::keys::Mode;
 use crate::subscribe::SubState;
 use crate::tui::command::{self, CommandId, CommandState};
+use crate::tui::help::wrap_words;
 
 use super::super::app::App;
-use super::super::app::input::subscribe::rule_text;
+use super::super::app::input::subscribe::{rule_summary, rule_text};
 use super::super::app::subscribe::RunKind;
-use super::super::panel_text::{binding_label, key_value, section};
+use super::super::panel_text::{binding_label, key_value, section_in};
 use super::super::selection::text_width;
 use super::super::theme::TuiTheme;
 use super::super::widgets;
@@ -20,12 +21,16 @@ use super::location::source_spans;
 const KEY_WIDTH: usize = 14;
 
 pub(super) fn overview_text(app: &App, width: usize) -> Text<'static> {
+    let section = |label| section_in(label, width, app.theme.subscribe, app.theme);
     let mut lines = verdict_lines(app, width);
     lines.push(Line::raw(""));
-    lines.push(section("THIS SNIPPET", width, app.theme));
+    lines.push(section("THIS SNIPPET"));
     lines.extend(snippet_lines(app, width));
     lines.push(Line::raw(""));
-    lines.push(section("LIBRARY", width, app.theme));
+    lines.push(section("SYNC ON STARTUP"));
+    lines.extend(startup_rule_lines(app, width));
+    lines.push(Line::raw(""));
+    lines.push(section("LIBRARY"));
     lines.extend(library_lines(app, width));
     lines.push(Line::raw(""));
     lines.push(close_footer(app));
@@ -99,36 +104,26 @@ fn verdict_lines(app: &App, width: usize) -> Vec<Line<'static>> {
         ),
     ])];
     if counts.total() > 0 {
-        let parts = [
-            (counts.total(), "subscribed"),
-            (counts.current, "current"),
+        // Only what differs from all current is worth a number of its own.
+        let parts: Vec<String> = [
             (counts.update, "to update"),
             (counts.edited, "edited"),
             (counts.problem, "broken"),
         ]
         .into_iter()
         .filter(|(count, _)| *count > 0)
-        .map(|(count, label)| format!("{count} {label}"));
+        .map(|(count, label)| format!("{count} {label}"))
+        .collect();
+        let mut summary = vec![format!("{} subscribed", counts.total())];
+        summary.extend((!parts.is_empty()).then(|| parts.join(", ")));
         lines.extend(
-            joined(parts, width.saturating_sub(2))
-                .into_iter()
-                .map(|line| Line::styled(format!("  {line}"), Style::default().fg(theme.muted))),
+            summary
+                .iter()
+                .flat_map(|text| wrap_words(text, width.saturating_sub(2)))
+                .map(|part| {
+                    Line::styled(format!("  {}", part.text), Style::default().fg(theme.muted))
+                }),
         );
-    }
-    lines
-}
-
-/// Puts ` · ` between the parts and starts a new line where one would not fit.
-fn joined(parts: impl Iterator<Item = String>, width: usize) -> Vec<String> {
-    let mut lines: Vec<String> = Vec::new();
-    for part in parts {
-        match lines.last_mut() {
-            Some(line) if usize::from(text_width(line) + text_width(&part)) + 3 <= width => {
-                line.push_str(" · ");
-                line.push_str(&part);
-            }
-            _ => lines.push(part),
-        }
     }
     lines
 }
@@ -166,7 +161,7 @@ fn snippet_lines(app: &App, width: usize) -> Vec<Line<'static>> {
     };
     let mut line = vec![Span::styled(format!("  {:<12}", "state"), muted)];
     line.extend(super::glyph(badge.state, theme));
-    let locked = if snippet.locked { " · locked" } else { "" };
+    let locked = if snippet.locked { ", locked" } else { "" };
     line.push(Span::styled(
         widgets::truncate_end(
             &format!(" {state}{locked}"),
@@ -183,7 +178,13 @@ fn snippet_lines(app: &App, width: usize) -> Vec<Line<'static>> {
         theme,
     ));
     lines.push(Line::from(source));
-    let rule = rule_text(record.rule(), app.subscribe.default_rule);
+    let mut rule = rule_text(record.rule(), app.subscribe.default_rule);
+    if let Some(own) = record.rule() {
+        let explained = format!("{rule}  {}", rule_summary(own));
+        if usize::from(text_width(&explained)) <= width.saturating_sub(KEY_WIDTH) {
+            rule = explained;
+        }
+    }
     lines.push(key_value("rule", rule, width, theme));
     for (key, text) in [
         ("problem", badge.problem.as_deref()),
@@ -216,7 +217,7 @@ fn snippet_lines(app: &App, width: usize) -> Vec<Line<'static>> {
 fn library_lines(app: &App, width: usize) -> Vec<Line<'static>> {
     let theme = app.theme;
     let counts = Counts::of(app);
-    let mut lines = startup_rule_lines(app, width);
+    let mut lines = Vec::new();
     if let Some(run) = &app.subscribe.run {
         let verb = match run.kind {
             RunKind::Startup | RunKind::Check | RunKind::CheckOne => "checking",
@@ -256,38 +257,45 @@ fn library_lines(app: &App, width: usize) -> Vec<Line<'static>> {
     lines
 }
 
-/// The configured rule as a choice of three, or by name where that is too wide.
+/// The configured rule as one choice per line, wrapping what each one does.
 fn startup_rule_lines(app: &App, width: usize) -> Vec<Line<'static>> {
+    // `  [x] ` and the rule name in a column of its own.
+    const INDENT: usize = 14;
     let theme = app.theme;
     let key = binding_label(
         &app.keymap,
         &[(Mode::Subscribe, CommandId::SubscribeCycleStartupRule)],
     );
-    let chosen = app.subscribe.default_rule;
-    let mut spans = vec![
+    let mut lines = vec![Line::from(vec![
         Span::raw("  "),
         Span::styled(key, key_style(theme)),
-        Span::styled("  on start ", Style::default().fg(theme.muted)),
-    ];
-    let short = spans.clone();
+        Span::styled("  change", Style::default().fg(theme.muted)),
+    ])];
     for rule in [UpdateRule::Manual, UpdateRule::Check, UpdateRule::Apply] {
-        let (mark, style) = if rule == chosen {
-            ("(•)", Style::default().fg(theme.success))
+        let chosen = rule == app.subscribe.default_rule;
+        let (mark, color) = if chosen {
+            ("  [x] ", theme.success)
         } else {
-            ("( )", Style::default().fg(theme.muted))
+            ("  [ ] ", theme.muted)
         };
-        spans.push(Span::styled(format!("  {mark} {}", rule.label()), style));
+        let parts = wrap_words(rule_summary(rule), width.saturating_sub(INDENT));
+        for (index, part) in parts.into_iter().enumerate() {
+            let mut spans = if index == 0 {
+                vec![
+                    Span::styled(mark, Style::default().fg(color)),
+                    Span::styled(
+                        format!("{:<8}", rule.label()),
+                        Style::default().fg(theme.bar_fg),
+                    ),
+                ]
+            } else {
+                vec![Span::raw(" ".repeat(INDENT))]
+            };
+            spans.push(Span::styled(part.text, Style::default().fg(theme.muted)));
+            lines.push(Line::from(spans));
+        }
     }
-    let full = Line::from(spans);
-    if full.width() <= width {
-        return vec![full];
-    }
-    let mut spans = short;
-    spans.push(Span::styled(
-        format!(" {}", chosen.label()),
-        Style::default().fg(theme.success),
-    ));
-    vec![Line::from(spans)]
+    lines
 }
 
 /// The actions that apply now, in as many columns as fit.
