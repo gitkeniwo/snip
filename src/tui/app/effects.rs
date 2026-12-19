@@ -38,6 +38,16 @@ impl App {
         let Some(snippet) = self.selected_snippet() else {
             return Vec::new();
         };
+        // Refused before the editor opens, so nothing typed can be lost. It
+        // precedes the lock message, whose `--force` advice would not work here.
+        if self.subscribed_content_selected() {
+            let selector = self.catalog.citation_prefix(snippet.id);
+            self.set_status(
+                format!("read-only subscription; detach: snip subscribe detach {selector}"),
+                StatusLevel::Error,
+            );
+            return Vec::new();
+        }
         if snippet.locked {
             self.set_status(
                 "snippet is locked; use the CLI with --force",
@@ -234,7 +244,18 @@ impl App {
             .collect()
     }
 
+    /// Whether the previewed fragment is the one that follows a remote file.
+    fn subscribed_content_selected(&self) -> bool {
+        self.selected_snippet()
+            .zip(self.preview_target.fragment_index())
+            .and_then(|(snippet, index)| snippet.loaded_fragments.get(index))
+            .is_some_and(|fragment| fragment.subscription.is_some())
+    }
+
     pub(super) fn open_gui_editor_effect(&self) -> Vec<Effect> {
+        let notice = self
+            .subscribed_content_selected()
+            .then_some("changes will count as local edits");
         self.selected_snippet()
             .map(|snippet| {
                 let path = match self.preview_target.fragment_index() {
@@ -245,7 +266,7 @@ impl App {
                         .unwrap_or_else(|| snippet.package_path.clone()),
                     None => snippet.package_path.join("README.md"),
                 };
-                Effect::OpenInGuiEditor { path }
+                Effect::OpenInGuiEditor { path, notice }
             })
             .into_iter()
             .collect()

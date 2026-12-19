@@ -3411,7 +3411,7 @@ fn v_key_emits_open_in_gui_editor_effect() {
     assert_eq!(app.gui_editor_cmd.as_deref(), Some("code-insiders"));
 
     let effects = app.handle_key(key(KeyCode::Char('v')));
-    let Effect::OpenInGuiEditor { path } = effects.into_iter().next().unwrap() else {
+    let Effect::OpenInGuiEditor { path, .. } = effects.into_iter().next().unwrap() else {
         panic!("expected OpenInGuiEditor effect");
     };
 

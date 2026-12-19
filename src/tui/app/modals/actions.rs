@@ -1,3 +1,8 @@
+use std::path::PathBuf;
+
+use uuid::Uuid;
+
+use crate::domain::FolderFilter;
 use crate::error::{Result, SnipError};
 use crate::external_editor::{EditorTargetKind, editor_dir_for_target, resolve_editor_cwd};
 use crate::git::GitAction;
@@ -13,6 +18,8 @@ use crate::tui::editor::{EditRequest, EditTarget};
 use crate::tui::modal::{Modal, ModalAction, PickerModal};
 use crate::tui::state::{Pane, StatusLevel};
 
+const SYMLINK_NOTICE: &str = " · update symlinks to it";
+
 impl App {
     pub(super) fn perform_modal_action(
         &mut self,
@@ -26,6 +33,7 @@ impl App {
         };
         let message = match action {
             ModalAction::RenameSnippet { id } => {
+                let before = self.subscribed_path(id);
                 let (updated, _) = edit_snippet(
                     &self.library,
                     &id.to_string(),
@@ -35,7 +43,10 @@ impl App {
                     },
                 )?;
                 self.apply_snippet_update(updated);
-                return Ok((Vec::new(), "snippet renamed".to_owned()));
+                return Ok((
+                    Vec::new(),
+                    self.with_symlink_notice("snippet renamed", id, before),
+                ));
             }
             ModalAction::RenameFragment { id, fragment_index } => {
                 let title = input()?;
@@ -66,6 +77,7 @@ impl App {
                 return Ok((Vec::new(), "fragment deleted".to_owned()));
             }
             ModalAction::MoveSnippet { id } => {
+                let before = self.subscribed_path(id);
                 let (updated, _) = edit_snippet(
                     &self.library,
                     &id.to_string(),
@@ -75,7 +87,10 @@ impl App {
                     },
                 )?;
                 self.apply_snippet_update(updated);
-                return Ok((Vec::new(), "snippet moved".to_owned()));
+                return Ok((
+                    Vec::new(),
+                    self.with_symlink_notice("snippet moved", id, before),
+                ));
             }
             ModalAction::EditTags { id } => {
                 let tags = input()?
@@ -96,6 +111,7 @@ impl App {
                 return Ok((Vec::new(), "tags updated".to_owned()));
             }
             ModalAction::EditLanguage { id, fragment_index } => {
+                let before = self.subscribed_path(id);
                 let (updated, _) = edit_snippet(
                     &self.library,
                     &id.to_string(),
@@ -106,7 +122,10 @@ impl App {
                     },
                 )?;
                 self.apply_snippet_update(updated);
-                return Ok((Vec::new(), "language updated".to_owned()));
+                return Ok((
+                    Vec::new(),
+                    self.with_symlink_notice("language updated", id, before),
+                ));
             }
             ModalAction::DeleteSnippet { id } => {
                 delete_snippet(&self.library, &id.to_string(), None, false)?;
@@ -295,8 +314,9 @@ impl App {
                     .unwrap_or_else(|| std::path::Path::new(""))
                     .join(name);
                 let target = target.to_string_lossy().replace('\\', "/");
+                let notice = self.folder_symlink_notice(&path);
                 move_folder(&self.library, &path, &target)?;
-                "folder renamed".to_owned()
+                format!("folder renamed{notice}")
             }
             // Mirrors `snip folder move`: the picked destination becomes the new parent.
             ModalAction::MoveFolder { path } => {
@@ -313,8 +333,9 @@ impl App {
                 if target == path {
                     return Err(SnipError::usage("folder is already in that location"));
                 }
+                let notice = self.folder_symlink_notice(&path);
                 move_folder(&self.library, &path, &target)?;
-                "folder moved".to_owned()
+                format!("folder moved{notice}")
             }
             ModalAction::DeleteFolder { path } => {
                 delete_folder(&self.library, &path)?;
@@ -357,5 +378,34 @@ impl App {
         };
         self.rescan()?;
         Ok((Vec::new(), message))
+    }
+
+    /// The file that symlinks to a subscribed snippet would point at.
+    fn subscribed_path(&self, id: Uuid) -> Option<PathBuf> {
+        let snippet = self.catalog.get(id)?;
+        let (index, _) = snippet.subscribed_fragment()?;
+        let fragment = snippet.loaded_fragments.get(index)?;
+        Some(fragment.absolute_path.clone())
+    }
+
+    fn with_symlink_notice(&self, message: &str, id: Uuid, before: Option<PathBuf>) -> String {
+        if before.is_some() && before != self.subscribed_path(id) {
+            format!("{message}{SYMLINK_NOTICE}")
+        } else {
+            message.to_owned()
+        }
+    }
+
+    /// Moving a folder moves every package under it.
+    fn folder_symlink_notice(&self, folder: &str) -> &'static str {
+        let holds_subscription = self.catalog.snippets.iter().any(|snippet| {
+            snippet.subscribed_fragment().is_some()
+                && FolderFilter::recursive(folder).matches(&snippet.folder)
+        });
+        if holds_subscription {
+            SYMLINK_NOTICE
+        } else {
+            ""
+        }
     }
 }

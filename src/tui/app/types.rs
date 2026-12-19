@@ -56,6 +56,8 @@ pub enum Effect {
     },
     OpenInGuiEditor {
         path: PathBuf,
+        /// Appended to the "opened" status.
+        notice: Option<&'static str>,
     },
     RunGit(git::GitAction),
 }
@@ -204,12 +206,12 @@ pub struct App {
     pub catalog: Arc<CatalogSnapshot>,
     pub index: MemoryIndex,
     pub gist_badges: HashMap<Uuid, GistBadge>,
-    pub focus: Pane,
-    pub sidebar: SidebarState,
     /// Only subscribed snippets have an entry.
     pub subscriptions: HashMap<Uuid, SubscriptionBadge>,
     /// A subscription check is running in the background.
     pub subscription_check_running: bool,
+    pub focus: Pane,
+    pub sidebar: SidebarState,
     pub filter: Filter,
     pub search: SearchState,
     pub(crate) search_matcher: CachedSearchMatcher,
