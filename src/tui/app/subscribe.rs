@@ -744,7 +744,7 @@ impl App {
                     && let Some(badge) = self.subscriptions.get(&id)
                 {
                     text.push_str(" to ");
-                    text.push_str(&badge.source);
+                    text.push_str(&crate::subscribe::joined_source(&badge.place, &badge.path));
                 }
                 for notice in notices {
                     text.push_str("; ");

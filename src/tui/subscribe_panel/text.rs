@@ -14,6 +14,7 @@ use super::super::panel_text::{binding_label, key_value, section};
 use super::super::selection::text_width;
 use super::super::theme::TuiTheme;
 use super::super::widgets;
+use super::location::source_spans;
 
 /// Where [`key_value`] starts its values.
 const KEY_WIDTH: usize = 14;
@@ -174,7 +175,14 @@ fn snippet_lines(app: &App, width: usize) -> Vec<Line<'static>> {
         Style::default().fg(color),
     ));
     lines.push(Line::from(line));
-    lines.push(key_value("source", badge.source.clone(), width, theme));
+    let mut source = vec![Span::styled(format!("  {:<12}", "source"), muted)];
+    source.extend(source_spans(
+        &badge.place,
+        &badge.path,
+        width.saturating_sub(KEY_WIDTH),
+        theme,
+    ));
+    lines.push(Line::from(source));
     let rule = rule_text(record.rule(), app.subscribe.default_rule);
     lines.push(key_value("rule", rule, width, theme));
     for (key, text) in [

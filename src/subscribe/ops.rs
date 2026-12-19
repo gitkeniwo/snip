@@ -18,7 +18,7 @@ use uuid::Uuid;
 use super::diff::{Diff, unified};
 use super::fetch::{Fetch, FetchFailure, Fetched, Fetcher, GistChoice};
 use super::naming::{Names, suggest_names};
-use super::source::{FileSource, Notice, Target, parse};
+use super::source::{FileSource, Notice, Target, joined_source, parse};
 use super::state::{CachedState, Problem, StateStore, SubState, Transport, digest, evaluate};
 use crate::domain::{
     Fingerprint, FragmentManifest, Snippet, SnippetManifest, SubscriptionRecord, UpdateRule,
@@ -645,7 +645,7 @@ pub struct Status {
     /// 1-based index of the subscribed fragment.
     pub fragment: usize,
     pub url: String,
-    /// Short description of the source, such as `GitHub · o/r · a/b.md`.
+    /// Short description of the source, such as `o/r  a/b.md`.
     pub source: String,
     pub state: SubState,
     /// The subscription's own rule; `None` when it follows the configuration.
@@ -674,7 +674,10 @@ pub fn status(library: &Library, subscription: &Subscription, default: UpdateRul
         folder: subscription.folder.clone(),
         fragment: subscription.fragment_index + 1,
         url: record.url.clone(),
-        source: source.map_or_else(|_| record.url.clone(), |source| source.label),
+        source: source.map_or_else(
+            |_| record.url.clone(),
+            |source| joined_source(&source.place, &source.path),
+        ),
         state,
         rule: record.rule(),
         effective_rule: subscription.effective_rule(default),

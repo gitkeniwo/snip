@@ -467,7 +467,7 @@ fn summary(results: &[ItemResult]) -> String {
             .filter(|result| result.action == action)
             .count();
         if count > 0 {
-            line.push_str(&format!(" · {count} {}", action.label()));
+            line.push_str(&format!(", {count} {}", action.label()));
         }
     }
     line

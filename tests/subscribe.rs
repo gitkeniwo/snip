@@ -881,7 +881,7 @@ fn pull_exits_with_the_failure_and_sync_does_not() {
         .snip(&["subscribe", "sync"])
         .assert()
         .success()
-        .stdout("2 subscribed · 1 unchanged · 1 failed\n")
+        .stdout("2 subscribed, 1 unchanged, 1 failed\n")
         .stderr("failed: ui-audit (the file no longer exists at this URL)\n");
     let lines = world
         .snip(&["--output", "jsonl", "subscribe", "sync"])

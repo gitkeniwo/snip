@@ -17,7 +17,9 @@ pub use ops::{
     Action, AddOptions, AttachOptions, AttachTarget, Cancel, Candidate, GistFiles, ItemResult,
     Located, PullOptions, Reason, Review, Status, Subscription, SyncOptions,
 };
-pub use source::{FileSource, GistPage, Notice, Origin, ParsedSource, Target, parse};
+pub use source::{
+    FileSource, GistPage, Notice, Origin, ParsedSource, Target, joined_source, parse,
+};
 pub use state::{
     CachedState, NotModifiedAction, Problem, Recorded, StateStore, SubState, Transport, digest,
     evaluate, on_not_modified,

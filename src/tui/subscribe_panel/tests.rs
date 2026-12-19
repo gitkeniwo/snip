@@ -168,7 +168,10 @@ fn each_state_has_its_own_badge_and_colour() {
     for (snippet, state, glyph) in &snippets {
         let badge = &app.subscriptions[&snippet.id];
         assert_eq!(badge.state, *state);
-        assert_eq!(badge.source, "GitHub · o/r · skills/x/SKILL.md");
+        assert_eq!(
+            (badge.place.as_str(), badge.path.as_str()),
+            ("o/r", "skills/x/SKILL.md")
+        );
         let spans = super::glyph(*state, app.theme);
         assert_eq!(format!("{}{}", spans[0].content, spans[1].content), *glyph);
         let color = match state {
@@ -177,6 +180,7 @@ fn each_state_has_its_own_badge_and_colour() {
             SubState::Edited => app.theme.warning,
             SubState::Problem => app.theme.error,
         };
+        assert_eq!(spans[0].style.fg, Some(app.theme.subscribe));
         assert_eq!(spans[1].style.fg, Some(color));
     }
 }
@@ -361,7 +365,7 @@ fn subscribed_row_marks_updates_and_running_checks_when_wide_enough() {
 }
 
 #[test]
-fn preview_header_names_the_source_and_drops_the_time_first() {
+fn preview_header_tags_the_title_and_shortens_the_path_last() {
     let fixture = Fixture::new();
     let snippet = fixture.subscribed("Skill", "", &["cli"], SubState::Current);
     let plain = fixture.plain("Plain", "", &[]);
@@ -370,20 +374,38 @@ fn preview_header_names_the_source_and_drops_the_time_first() {
     let source_row = |app: &mut App, width| {
         screen(app, width, 30)
             .into_iter()
-            .find(|row| row.contains("source "))
+            .find(|row| row.contains("o/r  "))
     };
 
     let wide = source_row(&mut app, 160).unwrap();
-    assert!(
-        wide.contains("source GitHub · o/r · skills/x/SKILL.md"),
-        "{wide:?}"
-    );
+    assert!(wide.contains("o/r  skills/x/SKILL.md"), "{wide:?}");
     assert!(wide.contains("checked "), "{wide:?}");
     assert!(wide.contains(" ago"), "{wide:?}");
+    for gone in ["source", "GitHub", "·"] {
+        let header = wide.rsplit('│').nth(1).unwrap();
+        assert!(!header.contains(gone), "{gone}: {header:?}");
+    }
+    assert!(
+        screen(&mut app, 160, 30)
+            .iter()
+            .any(|row| row.contains("[sub] Skill"))
+    );
 
     let narrow = source_row(&mut app, 75).unwrap();
-    assert!(narrow.contains("source GitHub"), "{narrow:?}");
+    assert!(narrow.contains("o/r  "), "{narrow:?}");
+    assert!(narrow.contains("SKILL.md"), "{narrow:?}");
     assert!(!narrow.contains("checked"), "{narrow:?}");
+
+    let long = "A very long title that cannot fit the preview of a narrow terminal";
+    let long = fixture.subscribed(long, "", &[], SubState::Current);
+    let mut narrow_app = fixture.app();
+    select(&mut narrow_app, long.id);
+    let rows = screen(&mut narrow_app, 75, 30);
+    let title = rows
+        .iter()
+        .find(|row| row.contains("[sub] A very"))
+        .unwrap();
+    assert!(title.contains('…') && title.contains("S✓"), "{title:?}");
 
     screen(&mut app, 160, 30);
     let subscribed_fragments = app.layout.preview_fragments;

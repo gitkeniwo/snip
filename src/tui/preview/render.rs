@@ -16,7 +16,7 @@ use super::super::icons;
 use super::super::key_labels;
 use super::super::selection::{SelectionKey, text_width};
 use super::super::state::Pane;
-use super::super::subscribe_panel::SubscriptionBadge;
+use super::super::subscribe_panel::{SubscriptionBadge, source_spans, source_width};
 use super::super::theme::TuiTheme;
 use super::super::widgets;
 use super::{PreviewTarget, has_readme};
@@ -246,11 +246,21 @@ fn draw_preview_header(
         .map(|span| text_width(&span.content) as usize)
         .sum::<usize>();
     let available = title_area.width as usize;
+    // The tag of a subscribed snippet stays when the title is truncated.
+    let subscribed = app.subscriptions.contains_key(&snippet.id);
+    let tag = if subscribed { "[sub] " } else { "" };
     // One cell always separates the title from the first marker.
-    let title_width = available.saturating_sub(marker_width + 1);
+    let title_width = available.saturating_sub(tag.len() + marker_width + 1);
     let title = widgets::truncate_end(&snippet.title, title_width);
-    let padding = available.saturating_sub(text_width(&title) as usize + marker_width);
+    let used = tag.len() + text_width(&title) as usize + marker_width;
+    let padding = available.saturating_sub(used);
     let mut spans = vec![
+        Span::styled(
+            tag,
+            Style::default()
+                .fg(app.theme.subscribe)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::styled(title, Style::default().add_modifier(Modifier::BOLD)),
         Span::raw(" ".repeat(padding)),
     ];
@@ -334,7 +344,7 @@ fn draw_preview_header(
 }
 
 /// Where a subscribed snippet comes from, with the last check flush right. The
-/// time goes first when the pane is too narrow for both.
+/// time goes before the path is shortened.
 fn draw_source_line(
     frame: &mut Frame<'_>,
     area: Rect,
@@ -342,20 +352,17 @@ fn draw_source_line(
     now: i64,
     theme: TuiTheme,
 ) {
-    const PREFIX: &str = "source ";
     let available = usize::from(area.width);
     let checked = badge.checked_at.map_or_else(
         || "not checked yet".to_owned(),
         |at| format!("checked {}", crate::git::relative_time(at, now)),
     );
-    let used = PREFIX.len() + usize::from(text_width(&badge.source));
+    let used = source_width(&badge.place, &badge.path);
     let checked_width = usize::from(text_width(&checked));
-    let source = widgets::truncate_end(&badge.source, available.saturating_sub(PREFIX.len()));
-    let style = Style::default().fg(theme.muted);
-    let mut spans = vec![Span::styled(PREFIX, style), Span::styled(source, style)];
+    let mut spans = source_spans(&badge.place, &badge.path, available, theme);
     if used + 2 + checked_width <= available {
         spans.push(Span::raw(" ".repeat(available - used - checked_width)));
-        spans.push(Span::styled(checked, style));
+        spans.push(Span::styled(checked, Style::default().fg(theme.muted)));
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }

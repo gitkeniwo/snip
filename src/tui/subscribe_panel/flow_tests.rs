@@ -349,7 +349,7 @@ fn panel_shows_the_verdict_the_snippet_and_the_library() {
                 "─ THIS SNIPPET ─",
                 "title       guide",
                 "S✓ current",
-                "source      GitHub · o/r · docs/guide.md",
+                "source      o/r  docs/guide.md",
                 "rule        follow config (check)",
                 "p  pull",
                 "v  diff",
@@ -533,7 +533,7 @@ fn adding_from_a_url_prefills_everything_and_selects_the_snippet() {
         30,
         &[
             "New snippet from a URL",
-            "GitHub · o/r · docs/guide.md",
+            "o/r  docs/guide.md",
             "pinned to revision 0123456",
             "Enter fetch",
         ],
@@ -737,10 +737,7 @@ fn attaching_identical_content_links_at_once() {
     assert!(session.app.subscribe.view.is_none());
     assert!(session.app.subscribe.open);
     assert_eq!(session.app.selected_snippet().unwrap().title, "Mine");
-    assert_eq!(
-        session.status().0,
-        "subscribed to GitHub · o/r · docs/guide.md"
-    );
+    assert_eq!(session.status().0, "subscribed to o/r  docs/guide.md");
 }
 
 #[test]
@@ -755,7 +752,7 @@ fn attaching_different_content_asks_first() {
     session.sees(
         100,
         30,
-        &["Diff · Mine", "replace with GitHub", "- mine", "+ theirs"],
+        &["Diff of Mine", "replace with o/r", "- mine", "+ theirs"],
     );
     session.press(KeyCode::Esc);
     assert!(session.app.subscribe.open && session.app.subscribe.view.is_none());
@@ -826,7 +823,7 @@ fn the_diff_scrolls_and_applies_what_was_reviewed() {
     session.sees(100, 30, &["fetching the diff…"]);
     assert!(session.app.status.is_none());
     session.wait("the diff", |app| app.subscribe.view.is_some());
-    session.sees(100, 30, &["+80 −80", "update from GitHub", "- old 0"]);
+    session.sees(100, 30, &["+80 −80", "update from o/r", "- old 0"]);
     for _ in 0..4 {
         session.press(KeyCode::Char('j'));
     }
