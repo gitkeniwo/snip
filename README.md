@@ -39,7 +39,8 @@ Runs on Linux, macOS, and Windows.
 - [AI agent skills](#ai-agent-skills) · [Configuration](#configuration)
 - [Files are the database](#files-are-the-database) · [Preview and editing](#preview-and-editing)
 - [SnippetsLab migration](#snippetslab-migration) · [Git backup and deletion](#git-backup-and-deletion)
-- [Share as a gist](#share-as-a-gist) · [Manual pages](#manual-pages) · [Shell completion](#shell-completion)
+- [Share as a gist](#share-as-a-gist) · [Follow remote files](#follow-remote-files)
+- [Manual pages](#manual-pages) · [Shell completion](#shell-completion)
 - [Development](#development) · [License](#license)
 
 ## Installation
@@ -397,6 +398,8 @@ default.
   content, and notes.
 - **Optional Git backup.** Commit, push, and fetch scoped to the library, with
   an interactive console in the TUI.
+- **Subscriptions.** Let a snippet follow a text file on GitHub or any
+  `https://` URL, with a diff before you update, from the CLI or the TUI.
 - **Agent skill.** [`skills/snip`](skills/snip/SKILL.md) packages the CLI
   contract for coding agents.
 
@@ -428,7 +431,7 @@ the filter; a second `Esc` clears it.
 | `n`, `e`, `d` | create, edit in `$EDITOR`, move to trash |
 | `y` | copy content |
 | `A` | toggle light/dark for this session |
-| `Ctrl-g`, `Ctrl-s` | Git console, gist panel |
+| `Ctrl-g`, `Ctrl-s`, `Ctrl-f` | Git console, gist panel, subscriptions |
 
 Bindings can be changed per mode in `keys.toml`. Run `snip keys list` to see
 the effective map, `snip keys path` to locate the file, or `snip keys export`
@@ -653,6 +656,7 @@ snip config set git-auto-commit-interval 15
 snip config set git-auto-push true
 snip config set git-auto-pull true
 snip config set git-backup-on-quit true
+snip config set subscribe.update check
 snip config unset default-folder
 ```
 
@@ -689,6 +693,9 @@ auto_commit_interval = 0   # minutes; 0 disables automatic Git operations
 auto_push = false          # push unpushed commits in the background
 auto_pull = false          # pull once when the TUI starts
 backup_on_quit = false     # commit and push when the TUI quits
+
+[subscribe]
+update = "check"           # manual | check | apply; for `subscribe sync` and TUI start
 ```
 
 `SNIP_TUI_THEME` overrides `[tui].theme` (see [Appearance](#appearance)).
@@ -948,6 +955,99 @@ publishes or updates, `y` copies the link, `o` opens it in a browser, and `a`,
 `P`, `d`, and `x` confirm first. Published snippets carry `G✓` in the list and
 preview header, or `G+` once you have edited since publishing. Unpublished
 snippets carry no marker.
+
+## Follow remote files
+
+Subscribe to a text file on the web, such as an agent skill on GitHub, and snip
+keeps a copy in your library that you can update whenever the original changes.
+The copy works offline, is searched and backed up like any other snippet, and is
+read-only.
+
+### In the TUI
+
+1. Press `Ctrl-f`, then `n`, and paste a link. The address of a GitHub file page
+   is enough; you don't need the raw link.
+2. Confirm the title and pick a folder.
+3. Later, when the list shows `S↓`, select the snippet, press `D` to see what
+   changed, and `Enter` to apply it.
+
+With a subscribed snippet selected:
+
+| Key | |
+|---|---|
+| `c` | check for an update |
+| `D` | show the difference |
+| `u` | update |
+| `o` | open the source in a browser |
+| `Ctrl-f` | everything else: check or update all, rules, detach |
+
+To turn a snippet you already have into a subscription, select it and press
+`Ctrl-f`, then `a`. If its text differs from the source, you see the difference
+before anything is replaced.
+
+| Marker | |
+|---|---|
+| `S✓` | same as the source when last checked |
+| `S↓` | an update is available |
+| `S+` | you changed the local copy; updates will not overwrite it |
+| `S!` | the source is gone or no longer a text file; your copy is kept |
+
+### On the command line
+
+```bash
+snip subscribe add https://github.com/o/r/blob/main/skills/audit/SKILL.md --folder Skills
+snip subscribe status --check    # is there anything new?
+snip subscribe diff audit        # what would change
+snip subscribe pull audit        # update it
+snip subscribe detach audit      # stop following; the text becomes editable
+```
+
+### Which links work
+
+GitHub file pages and raw links, gists, and any other `https://` link that
+returns UTF-8 text up to 1 MiB, such as GitLab's raw links. Web pages, folders,
+and whole repositories do not. snip needs `curl`, and for private GitHub files
+the GitHub CLI (`gh auth login`).
+
+### Updating automatically
+
+When the TUI starts, it checks your subscriptions in the background.
+`snip subscribe sync` does the same from a script. What happens to an update
+depends on the rule:
+
+| Rule | |
+|---|---|
+| `manual` | never checked unless you ask |
+| `check` (default) | reported, not written |
+| `apply` | written without asking; only for sources you trust |
+
+Set the default with `snip config set subscribe.update <rule>`, or a single
+subscription with `snip subscribe rule <selector> <rule>`.
+
+To run it whenever Claude Code starts, add this to `~/.claude/settings.json`.
+`sync` exits 0 when you are offline, so it won't disturb the session:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "snip subscribe sync" }] }
+    ]
+  }
+}
+```
+
+### Using a subscribed file elsewhere
+
+An update keeps the file where it is, so you can link to it:
+
+```bash
+mkdir -p ~/.claude/skills/audit
+ln -s "$(snip path audit --fragment 1)" ~/.claude/skills/audit/SKILL.md
+```
+
+Renaming or moving the snippet, renaming its folder, changing its language, or
+running `snip organize` changes the path, and you have to link again.
 
 ## Manual pages
 

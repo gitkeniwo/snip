@@ -17,18 +17,20 @@ pub mod render;
 pub mod search;
 pub mod service;
 pub mod sort;
+pub mod subscribe;
 pub mod theme;
 #[cfg(feature = "tui")]
 pub mod tui;
 
 pub use config::{
     AppConfig, ColorSetting, EditorCwdSetting, GitConfig, OutputSetting, PreviewRenderSetting,
-    TuiConfig, TuiDensitySetting, TuiThemeSetting, config_path,
+    SubscribeConfig, TuiConfig, TuiDensitySetting, TuiThemeSetting, config_path,
 };
 pub use domain::{
     CatalogSnapshot, ChangeSet, Fingerprint, Fragment, FragmentManifest, LibraryManifest,
     MetadataCatalog, RemoteRecord, SearchResult, Snippet, SnippetManifest, SnippetMeta,
-    SourceMetadata, TagDefinition, TagRegistry, UNCATEGORIZED, folder_label,
+    SourceMetadata, SubscriptionRecord, TagDefinition, TagRegistry, UNCATEGORIZED, UpdateRule,
+    folder_label,
 };
 pub use error::{ErrorKind, Result, SnipError};
 pub use filesystem::Library;

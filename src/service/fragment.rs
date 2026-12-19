@@ -49,6 +49,7 @@ pub fn add_fragment(
                 file,
                 note,
                 source_language: options.source_language.clone(),
+                subscription: None,
                 extra: toml::Table::new(),
             });
             Ok(())

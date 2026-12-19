@@ -18,11 +18,12 @@ pub enum Mode {
     Help,
     Git,
     Gist,
+    Subscribe,
     Search,
 }
 
 impl Mode {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Global,
         Self::Sidebar,
         Self::List,
@@ -33,10 +34,11 @@ impl Mode {
         Self::Help,
         Self::Git,
         Self::Gist,
+        Self::Subscribe,
         Self::Search,
     ];
 
-    pub const CONFIGURABLE: [Self; 10] = [
+    pub const CONFIGURABLE: [Self; 11] = [
         Self::Global,
         Self::Sidebar,
         Self::List,
@@ -47,6 +49,7 @@ impl Mode {
         Self::Help,
         Self::Git,
         Self::Gist,
+        Self::Subscribe,
     ];
 
     pub fn stack(app: &App) -> Vec<Self> {
@@ -54,8 +57,10 @@ impl Mode {
             vec![Self::Git]
         } else if app.gist.open {
             vec![Self::Gist]
+        } else if app.subscribe.open {
+            vec![Self::Subscribe]
         } else if app.search.active {
-            // Search owns the keyboard, but the two panels stay reachable from
+            // Search owns the keyboard, but the panels stay reachable from
             // inside a query, as they were before the table took over.
             vec![Self::Search]
         } else if app.show_help {
@@ -80,27 +85,42 @@ impl Mode {
     pub fn is_exclusive(self) -> bool {
         matches!(
             self,
-            Self::FragmentGrab | Self::Trash | Self::Help | Self::Git | Self::Gist | Self::Search
+            Self::FragmentGrab
+                | Self::Trash
+                | Self::Help
+                | Self::Git
+                | Self::Gist
+                | Self::Subscribe
+                | Self::Search
         )
     }
 
     pub fn inherits(self) -> &'static [CommandId] {
         use CommandId::*;
         match self {
-            Self::Git | Self::Gist => &[GitToggleConsole, GistTogglePanel, PaletteOpen],
+            Self::Git | Self::Gist | Self::Subscribe => &[
+                GitToggleConsole,
+                GistTogglePanel,
+                SubscribeTogglePanel,
+                PaletteOpen,
+            ],
             Self::Trash => &[
                 LibraryToggleTrash,
                 GitToggleConsole,
                 GistTogglePanel,
+                SubscribeTogglePanel,
                 PaletteOpen,
             ],
             Self::Help => &[
                 ViewToggleHelp,
                 GitToggleConsole,
                 GistTogglePanel,
+                SubscribeTogglePanel,
                 PaletteOpen,
             ],
-            Self::FragmentGrab | Self::Search => &[GitToggleConsole, GistTogglePanel],
+            Self::FragmentGrab | Self::Search => {
+                &[GitToggleConsole, GistTogglePanel, SubscribeTogglePanel]
+            }
             Self::Global | Self::Sidebar | Self::List | Self::Preview | Self::Fragment => &[],
         }
     }
@@ -150,6 +170,7 @@ impl Keymap {
         keymap.bind(Global, PreviewNextParagraph, &["}"]);
         keymap.bind(Global, GitToggleConsole, &["ctrl-g"]);
         keymap.bind(Global, GistTogglePanel, &["ctrl-s"]);
+        keymap.bind(Global, SubscribeTogglePanel, &["ctrl-f"]);
 
         for mode in [Sidebar, List, Preview] {
             keymap.bind(mode, NavDown, &["j", "down"]);
@@ -226,6 +247,27 @@ impl Keymap {
         keymap.bind(Gist, GistDelete, &["x"]);
         keymap.bind(Gist, GistVerifyRemote, &["r"]);
         keymap.bind(Gist, UiDismiss, &["esc"]);
+
+        keymap.bind(Subscribe, SubscribeUpdate, &["u"]);
+        keymap.bind(Subscribe, SubscribeDiff, &["D"]);
+        keymap.bind(Subscribe, SubscribeCheck, &["c"]);
+        keymap.bind(Subscribe, SubscribeCycleRule, &["m"]);
+        keymap.bind(Subscribe, SubscribeOpenInBrowser, &["o"]);
+        keymap.bind(Subscribe, SubscribeCopyUrl, &["y"]);
+        keymap.bind(Subscribe, SubscribeDetach, &["d"]);
+        keymap.bind(Subscribe, SubscribeCycleStartupRule, &["i"]);
+        keymap.bind(Subscribe, SubscribeCheckAll, &["C"]);
+        keymap.bind(Subscribe, SubscribeUpdateAll, &["U"]);
+        keymap.bind(Subscribe, SubscribeNew, &["n"]);
+        keymap.bind(Subscribe, SubscribeAttach, &["a"]);
+        keymap.bind(Subscribe, SubscribeApplyDiff, &["enter"]);
+        keymap.bind(Subscribe, NavDown, &["j", "down"]);
+        keymap.bind(Subscribe, NavUp, &["k", "up"]);
+        keymap.bind(Subscribe, NavFirst, &["g", "home"]);
+        keymap.bind(Subscribe, NavLast, &["G", "end"]);
+        keymap.bind(Subscribe, NavPageDown, &["ctrl-d"]);
+        keymap.bind(Subscribe, NavPageUp, &["ctrl-u"]);
+        keymap.bind(Subscribe, UiDismiss, &["esc"]);
 
         keymap
     }
@@ -312,6 +354,7 @@ impl Mode {
             Self::Help => "help",
             Self::Git => "git",
             Self::Gist => "gist",
+            Self::Subscribe => "subscribe",
             Self::Search => "search",
         }
     }
@@ -325,6 +368,10 @@ impl Mode {
 
 fn bind_snippet_actions(keymap: &mut Keymap, mode: Mode) {
     use CommandId::*;
+    keymap.bind(mode, SubscribeUpdate, &["u"]);
+    keymap.bind(mode, SubscribeCheck, &["c"]);
+    keymap.bind(mode, SubscribeDiff, &["D"]);
+    keymap.bind(mode, SubscribeOpenInBrowser, &["o"]);
     keymap.bind(mode, SnippetNew, &["n"]);
     keymap.bind(mode, SnippetEditContent, &["e"]);
     keymap.bind(mode, SnippetEditNote, &["E"]);
@@ -376,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    fn search_only_inherits_the_two_panel_toggles() {
+    fn search_only_inherits_the_panel_toggles() {
         let keymap = Keymap::defaults();
         assert_eq!(
             keymap.resolve(&[Mode::Search], "ctrl-g".parse().unwrap()),

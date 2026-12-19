@@ -248,6 +248,7 @@ pub fn import_snippetslab(
                     file: fragment_file,
                     note,
                     source_language: Some(original_language),
+                    subscription: None,
                     extra: toml::Table::new(),
                 });
             }

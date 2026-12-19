@@ -32,8 +32,10 @@ use super::super::snippet_list::{CachedSearchMatcher, VisibleListSummary};
 use super::super::state::{
     Filter, Pane, SearchState, SidebarState, SortMode, StatusMessage, VisibleRow,
 };
+use super::super::subscribe_panel::SubscriptionBadge;
 use super::super::theme::{Appearance, TuiTheme};
 use super::super::trash::TrashState;
+use super::subscribe::SubscribeState;
 
 #[derive(Clone, Debug)]
 pub struct ThemePreviewState {
@@ -55,8 +57,12 @@ pub enum Effect {
     },
     OpenInGuiEditor {
         path: PathBuf,
+        /// Appended to the "opened" status.
+        notice: Option<&'static str>,
     },
     RunGit(git::GitAction),
+    /// Always an `https://` address.
+    OpenUrl(String),
 }
 
 pub struct GitState {
@@ -203,6 +209,10 @@ pub struct App {
     pub catalog: Arc<CatalogSnapshot>,
     pub index: MemoryIndex,
     pub gist_badges: HashMap<Uuid, GistBadge>,
+    /// Only subscribed snippets have an entry.
+    pub subscriptions: HashMap<Uuid, SubscriptionBadge>,
+    /// A subscription check or pull is running in the background.
+    pub subscription_check_running: bool,
     pub focus: Pane,
     pub sidebar: SidebarState,
     pub filter: Filter,
@@ -246,6 +256,7 @@ pub struct App {
     pub icon_mode: IconMode,
     pub git: GitState,
     pub gist: GistState,
+    pub subscribe: SubscribeState,
     pub theme_checked_at: Instant,
     pub status: Option<StatusMessage>,
     pub modal: Option<Modal>,

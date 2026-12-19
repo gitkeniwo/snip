@@ -1,11 +1,14 @@
+use super::super::command::CommandId;
 use super::super::editor::{EditOutcome, EditRequest, EditTarget};
 use super::super::modal::{ConfirmModal, Modal, ModalAction};
+use super::super::panel_text::binding_label;
 use super::super::preview::PreviewTarget;
 use super::super::state::StatusLevel;
 use super::types::{App, Effect};
 use crate::clipboard::shell_quote_path;
 use crate::config::CopyPathStyle;
 use crate::external_editor::{EditorTargetKind, editor_dir_for_target, resolve_editor_cwd};
+use crate::keys::Mode;
 
 impl App {
     pub fn handle_editor_outcome(&mut self, outcome: EditOutcome) {
@@ -38,6 +41,23 @@ impl App {
         let Some(snippet) = self.selected_snippet() else {
             return Vec::new();
         };
+        // Refused before the editor opens, so nothing typed can be lost. It
+        // precedes the lock message, whose `--force` advice would not work here.
+        if self.subscribed_content_selected() {
+            let panel = binding_label(
+                &self.keymap,
+                &[(Mode::Global, CommandId::SubscribeTogglePanel)],
+            );
+            let detach = binding_label(
+                &self.keymap,
+                &[(Mode::Subscribe, CommandId::SubscribeDetach)],
+            );
+            self.set_status(
+                format!("read-only: subscribed. {panel}, then {detach} to detach"),
+                StatusLevel::Error,
+            );
+            return Vec::new();
+        }
         if snippet.locked {
             self.set_status(
                 "snippet is locked; use the CLI with --force",
@@ -234,7 +254,18 @@ impl App {
             .collect()
     }
 
+    /// Whether the previewed fragment is the one that follows a remote file.
+    pub(crate) fn subscribed_content_selected(&self) -> bool {
+        self.selected_snippet()
+            .zip(self.preview_target.fragment_index())
+            .and_then(|(snippet, index)| snippet.loaded_fragments.get(index))
+            .is_some_and(|fragment| fragment.subscription.is_some())
+    }
+
     pub(super) fn open_gui_editor_effect(&self) -> Vec<Effect> {
+        let notice = self
+            .subscribed_content_selected()
+            .then_some("changes will count as local edits");
         self.selected_snippet()
             .map(|snippet| {
                 let path = match self.preview_target.fragment_index() {
@@ -245,7 +276,7 @@ impl App {
                         .unwrap_or_else(|| snippet.package_path.clone()),
                     None => snippet.package_path.join("README.md"),
                 };
-                Effect::OpenInGuiEditor { path }
+                Effect::OpenInGuiEditor { path, notice }
             })
             .into_iter()
             .collect()

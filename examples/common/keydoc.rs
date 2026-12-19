@@ -130,6 +130,7 @@ pub const fn mode_label(mode: Mode) -> &'static str {
         Mode::Help => "help",
         Mode::Git => "git",
         Mode::Gist => "gist",
+        Mode::Subscribe => "subscribe",
         Mode::Search => "search",
     }
 }
@@ -148,6 +149,7 @@ pub const fn mode_blurb(mode: Mode) -> &'static str {
         Mode::Help => "Live while this help panel is open. Takes over the keyboard.",
         Mode::Git => "Live while the Git console is open. Takes over the keyboard.",
         Mode::Gist => "Live while the Gist panel is open. Takes over the keyboard.",
+        Mode::Subscribe => "Live while the Subscribe panel is open. Takes over the keyboard.",
         Mode::Search => "Live while a search query is being typed. Takes over the keyboard.",
     }
 }

@@ -1,7 +1,7 @@
 %%DESCRIPTION
 A snip library is a filesystem-native directory, conventionally ending in .sniplib. This manual specifies schema version 1 so independent tools can read and write libraries without depending on the snip executable. The terms MUST, MUST NOT, SHOULD, and MAY have their RFC 2119 meanings.
 
-Every TOML manifest carries its own schema_version. Nested source, remotes, fragments, and similar records inherit the version of their containing manifest. Readers must reject schema version 0 or a version newer than they implement, symbolic links below snippets, managed paths that escape their package, and non-UTF-8 managed content.
+Every TOML manifest carries its own schema_version. Nested source, remotes, fragments, subscription, and similar records inherit the version of their containing manifest. Readers must reject schema version 0 or a version newer than they implement, symbolic links below snippets, managed paths that escape their package, and non-UTF-8 managed content.
 
 Readers and writers must preserve unknown TOML values during read-modify-write so different tools do not discard one another's data. This does not preserve presentation: a writer may reorder fields, remove comments, or change whitespace when serializing a manifest. Writers must hold the library lock and leave a reader-valid state when interrupted.
 
@@ -60,7 +60,7 @@ A package contains snippet.toml, an optional README.md, fragment files, optional
 
 snippet.toml contains schema_version, UUID id, title, tags, pinned, locked, created_at, optional import source, optional remotes, and one or more [[fragments]]. The UUID is identity; titles need not be unique. Tags are trimmed, non-empty, and case-insensitively unique. locked asks writers to refuse mutation.
 
-Each fragment has a UUID id unique within the snippet, title, language, file path, optional note path, and optional source_language. Fragment order is presentation order. file and note are package-relative, never absolute, never contain traversal, and must remain within the package after canonicalization. Managed files are UTF-8 and may be empty.
+Each fragment has a UUID id unique within the snippet, title, language, file path, optional note path, optional source_language, and optional subscription table. Fragment order is presentation order. file and note are package-relative, never absolute, never contain traversal, and must remain within the package after canonicalization. Managed files are UTF-8 and may be empty.
 
 created_at is authoritative and writers emit it as RFC 3339. Optional source.modified_at follows the same timestamp format. Malformed legacy source or remote metadata is a semantic integrity error rather than a reason to hide otherwise safe content. modified_at is derived as the newest modification time among the manifest, README, fragments, and notes. Schema version 1 assigns no meaning to attachments and excludes them from fingerprints.
 
@@ -86,6 +86,13 @@ The files list contains unique non-empty names and identifies remote files owned
 The digest feeds the length-prefixed domain tag snip-gist-payload-v1, then published filename/content pairs sorted by filename in ascending UTF-8 byte order, then the length-prefixed description. String lengths are UTF-8 byte lengths and integer lengths are little-endian u64 values.
 
 Remote metadata carries no authority over local content. Removing an entry loses the link, not the snippet.
+
+%%SUBSCRIPTIONS
+A fragment may follow a remote text file through a [fragments.subscription] table. url is a non-empty https:// URL. digest is the 64-character lowercase BLAKE3 hash of the exact fragment bytes last written from upstream. The optional update is manual, check, or apply; when absent, the reader's configuration decides.
+
+A snippet has at most one subscribed fragment and must not combine it with a gist remote. Violations, including an unknown update value, are semantic integrity errors: the snippet stays readable and writers must not create them.
+
+The content of a subscribed fragment is read-only except for bytes obtained from its url, written together with the new digest. Other metadata remains editable, and moving, retitling, reordering, trashing, or restoring the snippet preserves the record. Removing the record leaves an ordinary editable fragment. schema_version remains 1.
 
 %%TRASH
 Deletion moves an unchanged package under trash into a directory containing trash.toml and package. trash.toml contains schema_version, an unhyphenated UUID entry_id, RFC 3339 deleted_at, and the original library-relative path.

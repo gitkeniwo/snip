@@ -33,6 +33,7 @@ pub enum ConfigKey {
     GitAutoPush,
     GitAutoPull,
     GitBackupOnQuit,
+    SubscribeUpdate,
 }
 
 impl ConfigKey {
@@ -61,6 +62,7 @@ impl ConfigKey {
         Self::GitAutoPush,
         Self::GitAutoPull,
         Self::GitBackupOnQuit,
+        Self::SubscribeUpdate,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -89,6 +91,7 @@ impl ConfigKey {
             Self::GitAutoPush => "git-auto-push",
             Self::GitAutoPull => "git-auto-pull",
             Self::GitBackupOnQuit => "git-backup-on-quit",
+            Self::SubscribeUpdate => "subscribe-update",
         }
     }
 
@@ -106,7 +109,11 @@ impl ValueEnum for ConfigKey {
     }
 
     fn to_possible_value(&self) -> Option<PossibleValue> {
-        Some(PossibleValue::new(self.name()).help(self.spec().summary))
+        let value = PossibleValue::new(self.name()).help(self.spec().summary);
+        Some(match self {
+            Self::SubscribeUpdate => value.alias(self.spec().toml_path),
+            _ => value,
+        })
     }
 }
 
@@ -322,12 +329,19 @@ pub const CONFIG_FIELDS: &[ConfigFieldSpec] = &[
         "true | false",
         "false",
     ),
+    settable(
+        "subscribe.update",
+        ConfigKey::SubscribeUpdate,
+        "Selects how subscriptions without their own rule follow their upstream.",
+        "manual | check | apply",
+        "\"check\"",
+    ),
 ];
 
 #[cfg(test)]
 mod tests {
     use super::{CONFIG_FIELDS, ConfigKey, FieldKind};
-    use crate::config::{AppConfig, GitConfig, TuiConfig};
+    use crate::config::{AppConfig, GitConfig, SubscribeConfig, TuiConfig};
     use std::fmt::Write as _;
 
     #[test]
@@ -351,6 +365,12 @@ mod tests {
         assert!(parsed.extra.is_empty());
         assert!(parsed.tui.as_ref().is_some_and(|tui| tui.extra.is_empty()));
         assert!(parsed.git.as_ref().is_some_and(|git| git.extra.is_empty()));
+        assert!(
+            parsed
+                .subscribe
+                .as_ref()
+                .is_some_and(|subscribe| subscribe.extra.is_empty())
+        );
     }
 
     #[test]
@@ -372,6 +392,7 @@ mod tests {
             default_tags: _,
             tui: _,
             git: _,
+            subscribe: _,
             extra: _,
         } = AppConfig::default();
         let TuiConfig {
@@ -392,8 +413,12 @@ mod tests {
             backup_on_quit: _,
             extra: _,
         } = GitConfig::default();
+        let SubscribeConfig {
+            update: _,
+            extra: _,
+        } = SubscribeConfig::default();
 
-        assert_eq!(CONFIG_FIELDS.len(), 26);
+        assert_eq!(CONFIG_FIELDS.len(), 27);
         assert_eq!(
             CONFIG_FIELDS
                 .iter()

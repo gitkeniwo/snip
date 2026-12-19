@@ -376,13 +376,14 @@ fn level_name(level: Level) -> &'static str {
     }
 }
 
-fn ui_colors(theme: &Theme) -> [(&'static str, ThemeColor); 18] {
+fn ui_colors(theme: &Theme) -> [(&'static str, ThemeColor); 19] {
     let ui = &theme.ui;
     [
         ("background", ui.background),
         ("foreground", ui.foreground),
         ("accent", ui.accent),
         ("accent_alt", ui.accent_alt),
+        ("subscribe", ui.subscribe),
         ("border", ui.border),
         ("muted", ui.muted),
         ("selection_bg", ui.selection_bg),

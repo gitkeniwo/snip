@@ -723,6 +723,16 @@ static COMMANDS: &[Command] = &[
         library_toggle_published
     ),
     command!(
+        LibraryToggleSubscribedFilter,
+        "library.toggle-subscribed",
+        "Library",
+        "Toggle Subscribed Filter",
+        "Show or hide subscribed snippets",
+        &["subscribe", "subscription"],
+        enabled,
+        library_toggle_subscribed
+    ),
+    command!(
         GitToggleConsole,
         "git.toggle-console",
         "Git",
@@ -960,6 +970,146 @@ static COMMANDS: &[Command] = &[
         &["gist"],
         has_gist,
         gist_verify
+    ),
+    command!(
+        SubscribeTogglePanel,
+        "subscribe.toggle-panel",
+        "Subscribe",
+        "Toggle Panel",
+        "Open or close the Subscribe panel",
+        &["subscription", "url"],
+        enabled,
+        subscribe_toggle_panel
+    ),
+    command!(
+        SubscribeNew,
+        "subscribe.new",
+        "Subscribe",
+        "New from URL…",
+        "Create a snippet that follows a remote text file",
+        &["add", "url", "github"],
+        can_add_subscription,
+        subscribe_new
+    ),
+    command!(
+        SubscribeAttach,
+        "subscribe.attach",
+        "Subscribe",
+        "Subscribe This Snippet…",
+        "Make the selected snippet follow a remote text file",
+        &["link", "url"],
+        can_attach_subscription,
+        subscribe_attach
+    ),
+    command!(
+        SubscribeUpdate,
+        "subscribe.update",
+        "Subscribe",
+        "Update This Snippet",
+        "Update the selected subscription now, whatever its rule",
+        &["pull", "refresh"],
+        can_update_subscription,
+        subscribe_update
+    ),
+    command!(
+        SubscribeDiff,
+        "subscribe.diff",
+        "Subscribe",
+        "Show Diff",
+        "Compare the selected subscription with upstream",
+        &["compare", "review"],
+        can_change_subscription,
+        subscribe_diff
+    ),
+    command!(
+        SubscribeCheck,
+        "subscribe.check",
+        "Subscribe",
+        "Check This Snippet",
+        "Ask upstream about the selected subscription without updating it",
+        &["refresh"],
+        can_check_subscription,
+        subscribe_check
+    ),
+    command!(
+        SubscribeApplyDiff,
+        "subscribe.apply-diff",
+        "Subscribe",
+        "Apply Diff",
+        "Write the upstream version shown in the open diff",
+        &["accept", "confirm"],
+        can_apply_diff,
+        subscribe_apply_diff
+    ),
+    command!(
+        SubscribeCycleRule,
+        "subscribe.cycle-rule",
+        "Subscribe",
+        "Cycle Update Rule",
+        "Switch the selected subscription to the next update rule",
+        &["manual", "check", "apply", "inherit"],
+        can_change_subscription,
+        subscribe_cycle_rule
+    ),
+    command!(
+        SubscribeOpenInBrowser,
+        "subscribe.open-browser",
+        "Subscribe",
+        "Open in Browser",
+        "Open the source of the selected subscription in a browser",
+        &["url", "web"],
+        has_subscription,
+        subscribe_open_browser
+    ),
+    command!(
+        SubscribeCopyUrl,
+        "subscribe.copy-url",
+        "Subscribe",
+        "Copy URL",
+        "Copy the source URL of the selected subscription",
+        &["link", "url"],
+        has_subscription,
+        subscribe_copy_url
+    ),
+    command!(
+        SubscribeDetach,
+        "subscribe.detach",
+        "Subscribe",
+        "Detach…",
+        "Stop following upstream and make the content editable",
+        &["unsubscribe", "unlink"],
+        can_change_subscription,
+        subscribe_detach
+    ),
+    command!(
+        SubscribeCycleStartupRule,
+        "subscribe.cycle-startup-rule",
+        "Subscribe",
+        "Cycle Startup Rule",
+        "Switch what happens on start for subscriptions without a rule",
+        &["manual", "check", "apply", "config"],
+        no_subscription_diff,
+        subscribe_cycle_startup_rule
+    ),
+    command!(
+        SubscribeCheckAll,
+        "subscribe.check-all",
+        "Subscribe",
+        "Check All",
+        "Ask upstream about every subscription without updating any",
+        &["refresh"],
+        can_run_subscriptions,
+        subscribe_check_all
+    ),
+    command!(
+        SubscribeUpdateAll,
+        "subscribe.update-all",
+        "Subscribe",
+        "Update All",
+        "Update every subscription now, whatever its rule",
+        &["pull"],
+        can_run_subscriptions,
+        subscribe_update_all
     ),
     command!(
         TrashRestoreSelected,

@@ -733,3 +733,34 @@ fn push_json_contract_contains_every_expected_key() {
     assert!(gist["pushed_at"].is_string());
     assert!(gist["pushed_digest"].is_string());
 }
+
+#[test]
+fn push_and_attach_refuse_a_subscribed_snippet_before_calling_gh() {
+    let (temporary, library) = library();
+    let snippet = create(&library, "Followed");
+    let path = snippet.package_path.join("snippet.toml");
+    let mut text = fs::read_to_string(&path).unwrap();
+    text.push_str(&format!(
+        "\n[fragments.subscription]\nurl = \"https://example.com/a\"\ndigest = \"{}\"\n",
+        "0".repeat(64)
+    ));
+    fs::write(&path, &text).unwrap();
+    let mut stub = Stub::new(&temporary.path().join("stub"));
+    stub.respond(&gist_response(GIST_ID, false, "Followed", &["Followed"]));
+
+    for arguments in [
+        &["gist", "push", "Followed"][..],
+        &["gist", "push", "Followed", "--force"],
+        &["gist", "attach", "Followed", GIST_ID],
+    ] {
+        snip(&library, &stub, arguments)
+            .assert()
+            .code(4)
+            .stderr(predicate::str::contains(
+                "is subscribed to https://example.com/a",
+            ))
+            .stderr(predicate::str::contains("snip subscribe detach <selector>"));
+    }
+    assert!(stub.calls().is_empty());
+    assert_eq!(fs::read_to_string(&path).unwrap(), text);
+}

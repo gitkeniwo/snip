@@ -18,6 +18,7 @@ Bindings are grouped by *mode* — the context a key is live in. Normal pane sta
 - [help](#help)
 - [git](#git)
 - [gist](#gist)
+- [subscribe](#subscribe)
 - [search](#search)
 - [Mouse](#mouse)
 
@@ -50,6 +51,7 @@ Part of normal pane stacks; exclusive modes inherit only commands in their allow
 | `Esc` | `ui.dismiss` | Close the active panel or clear the active filter |
 | `F5` / `Ctrl-r` | `library.rescan` | Rescan the snippet library |
 | `Tab` | `pane.next` | Focus the next pane |
+| `Ctrl-f` | `subscribe.toggle-panel` | Open or close the Subscribe panel |
 | `Ctrl-g` | `git.toggle-console` | Open or close the Git console |
 | `Ctrl-s` | `gist.toggle-panel` | Open or close the Gist panel |
 | `Ctrl-c` | `app.quit` | Force quit before the active mode handles input |
@@ -83,11 +85,13 @@ Live while the snippet list has focus.
 
 | Key | Action | Description |
 | --- | --- | --- |
+| `D` | `subscribe.diff` | Compare the selected subscription with upstream |
 | `E` | `snippet.edit-note` | Edit the selected fragment note |
 | `G` / `End` | `nav.last` | Move to the last item |
 | `L` | `snippet.toggle-lock` | Lock or unlock the selected snippet |
 | `P` | `snippet.toggle-pin` | Pin or unpin the selected snippet |
 | `R` | `snippet.edit-readme` | Edit the selected snippet README |
+| `c` | `subscribe.check` | Ask upstream about the selected subscription without updating it |
 | `d` | `snippet.move-to-trash` | Move the selected snippet to trash |
 | `e` | `snippet.edit-content` | Edit the selected fragment content |
 | `f` | `snippet.edit-language` | Change the selected fragment language |
@@ -96,8 +100,10 @@ Live while the snippet list has focus.
 | `k` / `Up` | `nav.up` | Move to the previous item |
 | `m` | `snippet.move` | Move the selected snippet to another folder |
 | `n` | `snippet.new` | Create a snippet |
+| `o` | `subscribe.open-browser` | Open the source of the selected subscription in a browser |
 | `r` | `snippet.rename` | Rename the selected snippet |
 | `t` | `snippet.edit-tags` | Edit the selected snippet tags |
+| `u` | `subscribe.update` | Update the selected subscription now, whatever its rule |
 | `v` | `snippet.open-gui` | Open the selected fragment in the configured GUI editor |
 | `Enter` | `list.enter-preview` | Focus the snippet preview |
 | `Ctrl-d` | `nav.page-down` | Move down by half a page |
@@ -116,11 +122,13 @@ Live while the preview pane has focus.
 | --- | --- | --- |
 | `-` | `preview.collapse-fragments` | Collapse the fragment list |
 | `=` | `preview.expand-fragments` | Expand the fragment list |
+| `D` | `subscribe.diff` | Compare the selected subscription with upstream |
 | `E` | `snippet.edit-note` | Edit the selected fragment note |
 | `G` / `End` | `nav.last` | Move to the last item |
 | `L` | `snippet.toggle-lock` | Lock or unlock the selected snippet |
 | `P` | `snippet.toggle-pin` | Pin or unpin the selected snippet |
 | `R` | `snippet.edit-readme` | Edit the selected snippet README |
+| `c` | `subscribe.check` | Ask upstream about the selected subscription without updating it |
 | `d` | `snippet.move-to-trash` | Move the selected snippet to trash |
 | `e` | `snippet.edit-content` | Edit the selected fragment content |
 | `f` | `snippet.edit-language` | Change the selected fragment language |
@@ -129,8 +137,10 @@ Live while the preview pane has focus.
 | `k` / `Up` | `nav.up` | Move to the previous item |
 | `m` | `snippet.move` | Move the selected snippet to another folder |
 | `n` | `snippet.new` | Create a snippet |
+| `o` | `subscribe.open-browser` | Open the source of the selected subscription in a browser |
 | `r` | `snippet.rename` | Rename the selected snippet |
 | `t` | `snippet.edit-tags` | Edit the selected snippet tags |
+| `u` | `subscribe.update` | Update the selected subscription now, whatever its rule |
 | `v` | `snippet.open-gui` | Open the selected fragment in the configured GUI editor |
 | `Ctrl-d` | `nav.page-down` | Move down by half a page |
 | `Ctrl-u` | `nav.page-up` | Move up by half a page |
@@ -176,6 +186,7 @@ Live while a fragment is grabbed and waiting to be dropped.
 | --- | --- | --- |
 | `Ctrl-g` | `git.toggle-console` | Open or close the Git console |
 | `Ctrl-s` | `gist.toggle-panel` | Open or close the Gist panel |
+| `Ctrl-f` | `subscribe.toggle-panel` | Open or close the Subscribe panel |
 
 ## trash
 
@@ -201,6 +212,7 @@ Live while the trash pane has focus. Takes over the keyboard.
 | `T` | `library.toggle-trash` | Open or close the trash |
 | `Ctrl-g` | `git.toggle-console` | Open or close the Git console |
 | `Ctrl-s` | `gist.toggle-panel` | Open or close the Gist panel |
+| `Ctrl-f` | `subscribe.toggle-panel` | Open or close the Subscribe panel |
 | `:` / `Ctrl-p` | `palette.open` | Open the command palette |
 
 ## help
@@ -227,6 +239,7 @@ Live while this help panel is open. Takes over the keyboard.
 | `?` | `view.toggle-help` | Open or close the help panel |
 | `Ctrl-g` | `git.toggle-console` | Open or close the Git console |
 | `Ctrl-s` | `gist.toggle-panel` | Open or close the Gist panel |
+| `Ctrl-f` | `subscribe.toggle-panel` | Open or close the Subscribe panel |
 | `:` / `Ctrl-p` | `palette.open` | Open the command palette |
 
 ## git
@@ -256,6 +269,7 @@ Live while the Git console is open. Takes over the keyboard.
 | --- | --- | --- |
 | `Ctrl-g` | `git.toggle-console` | Open or close the Git console |
 | `Ctrl-s` | `gist.toggle-panel` | Open or close the Gist panel |
+| `Ctrl-f` | `subscribe.toggle-panel` | Open or close the Subscribe panel |
 | `:` / `Ctrl-p` | `palette.open` | Open the command palette |
 
 ## gist
@@ -281,6 +295,44 @@ Live while the Gist panel is open. Takes over the keyboard.
 | --- | --- | --- |
 | `Ctrl-g` | `git.toggle-console` | Open or close the Git console |
 | `Ctrl-s` | `gist.toggle-panel` | Open or close the Gist panel |
+| `Ctrl-f` | `subscribe.toggle-panel` | Open or close the Subscribe panel |
+| `:` / `Ctrl-p` | `palette.open` | Open the command palette |
+
+## subscribe
+
+Live while the Subscribe panel is open. Takes over the keyboard.
+
+| Key | Action | Description |
+| --- | --- | --- |
+| `C` | `subscribe.check-all` | Ask upstream about every subscription without updating any |
+| `D` | `subscribe.diff` | Compare the selected subscription with upstream |
+| `G` / `End` | `nav.last` | Move to the last item |
+| `U` | `subscribe.update-all` | Update every subscription now, whatever its rule |
+| `a` | `subscribe.attach` | Make the selected snippet follow a remote text file |
+| `c` | `subscribe.check` | Ask upstream about the selected subscription without updating it |
+| `d` | `subscribe.detach` | Stop following upstream and make the content editable |
+| `g` / `Home` | `nav.first` | Move to the first item |
+| `i` | `subscribe.cycle-startup-rule` | Switch what happens on start for subscriptions without a rule |
+| `j` / `Down` | `nav.down` | Move to the next item |
+| `k` / `Up` | `nav.up` | Move to the previous item |
+| `m` | `subscribe.cycle-rule` | Switch the selected subscription to the next update rule |
+| `n` | `subscribe.new` | Create a snippet that follows a remote text file |
+| `o` | `subscribe.open-browser` | Open the source of the selected subscription in a browser |
+| `u` | `subscribe.update` | Update the selected subscription now, whatever its rule |
+| `y` | `subscribe.copy-url` | Copy the source URL of the selected subscription |
+| `Enter` | `subscribe.apply-diff` | Write the upstream version shown in the open diff |
+| `Esc` | `ui.dismiss` | Close the active panel or clear the active filter |
+| `Ctrl-d` | `nav.page-down` | Move down by half a page |
+| `Ctrl-u` | `nav.page-up` | Move up by half a page |
+| `Ctrl-c` | `app.quit` | Force quit before the active mode handles input |
+
+### Inherited from `global`
+
+| Key | Action | Description |
+| --- | --- | --- |
+| `Ctrl-g` | `git.toggle-console` | Open or close the Git console |
+| `Ctrl-s` | `gist.toggle-panel` | Open or close the Gist panel |
+| `Ctrl-f` | `subscribe.toggle-panel` | Open or close the Subscribe panel |
 | `:` / `Ctrl-p` | `palette.open` | Open the command palette |
 
 ## search
@@ -301,6 +353,7 @@ Live while a search query is being typed. Takes over the keyboard.
 | --- | --- | --- |
 | `Ctrl-g` | `git.toggle-console` | Open or close the Git console |
 | `Ctrl-s` | `gist.toggle-panel` | Open or close the Gist panel |
+| `Ctrl-f` | `subscribe.toggle-panel` | Open or close the Subscribe panel |
 
 ## Mouse
 

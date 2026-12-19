@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-use crate::domain::{FragmentManifest, SCHEMA_VERSION, SnippetManifest};
+use crate::domain::{FragmentManifest, SCHEMA_VERSION, SnippetManifest, UPDATE_RULE_VALUES};
 use crate::error::{Result, SnipError};
 
 use super::paths::{normalize_tags, resolve_managed_path};
@@ -181,10 +181,7 @@ pub(crate) fn validate_snippet_metadata(manifest: &SnippetManifest, path: &Path)
             }
         }
         if let Some(digest) = &remote.pushed_digest
-            && (digest.len() != 64
-                || !digest
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')))
+            && !is_blake3_hex(digest)
         {
             return Err(SnipError::validation(format!(
                 "{} has an invalid remote pushed_digest",
@@ -192,7 +189,58 @@ pub(crate) fn validate_snippet_metadata(manifest: &SnippetManifest, path: &Path)
             )));
         }
     }
+    validate_subscriptions(manifest, path)
+}
+
+fn validate_subscriptions(manifest: &SnippetManifest, path: &Path) -> Result<()> {
+    let invalid = |reason: &str| {
+        Err(SnipError::validation(format!(
+            "{} {reason}",
+            path.display()
+        )))
+    };
+    let mut records = manifest
+        .fragments
+        .iter()
+        .filter_map(|fragment| fragment.subscription.as_ref());
+    let Some(record) = records.next() else {
+        return Ok(());
+    };
+    if records.next().is_some() {
+        return invalid("has more than one subscribed fragment");
+    }
+    if manifest
+        .remotes
+        .iter()
+        .any(|remote| remote.kind.trim() == "gist")
+    {
+        return invalid("has both a subscription and a gist remote");
+    }
+    if !record
+        .url
+        .strip_prefix("https://")
+        .is_some_and(|rest| !rest.trim().is_empty())
+    {
+        return invalid("has a subscription whose url is not a non-empty https:// URL");
+    }
+    if !is_blake3_hex(&record.digest) {
+        return invalid("has an invalid subscription digest");
+    }
+    if let Some(update) = &record.update
+        && record.rule().is_none()
+    {
+        return invalid(&format!(
+            "has unknown subscription update {update:?}; expected {UPDATE_RULE_VALUES}"
+        ));
+    }
     Ok(())
+}
+
+fn is_blake3_hex(digest: &str) -> bool {
+    digest.len() == 64
+        && digest
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
 }
 
 pub(crate) fn validate_rfc3339(value: &str, field: &str, path: &Path) -> Result<()> {
@@ -380,4 +428,71 @@ pub(crate) fn hash_entry(hasher: &mut blake3::Hasher, name: &str, data: &[u8]) {
     hasher.update(name.as_bytes());
     hasher.update(&(data.len() as u64).to_le_bytes());
     hasher.update(data);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DIGEST: &str = "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262";
+
+    fn manifest(subscriptions: &[String], remote: bool) -> SnippetManifest {
+        let mut text = String::from(
+            "schema_version = 1\nid = \"a5792745-36aa-36ea-9966-f301ff14f3f0\"\n\
+             title = \"T\"\ncreated_at = \"2026-03-15T10:20:00Z\"\n",
+        );
+        if remote {
+            text.push_str(
+                "[[remotes]]\nkind = \"gist\"\nhost = \"github.com\"\nid = \"a\"\nurl = \"u\"\n",
+            );
+        }
+        for (index, subscription) in subscriptions.iter().enumerate() {
+            text.push_str(&format!(
+                "[[fragments]]\nid = \"f22e0f61-ef44-4021-9380-5ec4842b80b{index}\"\n\
+                 title = \"F\"\nlanguage = \"text\"\nfile = \"fragments/{index}\"\n\
+                 [fragments.subscription]\n{subscription}\n"
+            ));
+        }
+        toml::from_str(&text).unwrap()
+    }
+
+    fn record(url: &str, digest: &str, rest: &str) -> String {
+        format!("url = {url:?}\ndigest = {digest:?}\n{rest}")
+    }
+
+    fn check(subscriptions: &[String], remote: bool) -> std::result::Result<(), String> {
+        validate_snippet_metadata(&manifest(subscriptions, remote), Path::new("snippet.toml"))
+            .map_err(|error| error.message)
+    }
+
+    #[test]
+    fn subscription_metadata_is_validated() {
+        let url = "https://example.com/a";
+        let valid = record(url, DIGEST, "");
+        check(std::slice::from_ref(&valid), false).unwrap();
+        for rule in ["manual", "check", "apply"] {
+            check(&[record(url, DIGEST, &format!("update = {rule:?}"))], false).unwrap();
+        }
+
+        for url in [
+            "",
+            "https://",
+            "https://  ",
+            "http://example.com/a",
+            "file:///a",
+        ] {
+            let error = check(&[record(url, DIGEST, "")], false).unwrap_err();
+            assert!(error.contains("https:// URL"), "{url:?}: {error}");
+        }
+        for digest in ["", &DIGEST[1..], &DIGEST.to_uppercase(), &"g".repeat(64)] {
+            let error = check(&[record(url, digest, "")], false).unwrap_err();
+            assert!(error.contains("digest"), "{digest:?}: {error}");
+        }
+        let error = check(&[record(url, DIGEST, "update = \"hourly\"")], false).unwrap_err();
+        assert!(error.contains("\"hourly\""), "{error}");
+        let error = check(&[valid.clone(), valid.clone()], false).unwrap_err();
+        assert!(error.contains("more than one"), "{error}");
+        let error = check(&[valid], true).unwrap_err();
+        assert!(error.contains("gist"), "{error}");
+    }
 }

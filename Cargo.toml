@@ -113,6 +113,7 @@ pulldown-cmark = "0.13"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 shlex = "2.0"
+similar = { version = "3.3", default-features = false, features = ["std", "text"] }
 syntect = { version = "5.3", default-features = false, features = ["default-themes", "html"] }
 tempfile = "3.23"
 thiserror = "2.0"

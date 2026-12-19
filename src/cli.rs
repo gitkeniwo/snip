@@ -116,6 +116,8 @@ pub enum Command {
     Git(GitArgs),
     /// Publish snippets to GitHub Gists through the gh CLI.
     Gist(GistArgs),
+    /// Keep fragments up to date with text files at remote URLs.
+    Subscribe(SubscribeArgs),
     /// Install, inspect, or export the embedded manual pages.
     Man(ManArgs),
     /// Generate shell completion code.
@@ -150,6 +152,9 @@ pub struct FilterArgs {
     /// Restrict results to snippets carrying this tag.
     #[arg(long)]
     pub tag: Option<String>,
+    /// Restrict results to snippets that follow a remote file.
+    #[arg(long)]
+    pub subscribed: bool,
     /// Order of the listing. Pinned snippets always come first.
     #[arg(long, default_value = "modified")]
     pub sort: SortMode,
@@ -815,6 +820,140 @@ pub struct GistDeleteArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct SubscribeArgs {
+    #[command(subcommand)]
+    pub command: SubscribeCommand,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SubscribeCommand {
+    /// Create a snippet that follows a remote text file.
+    Add(SubscribeAddArgs),
+    /// Make an existing snippet with one fragment follow a remote text file.
+    Attach(SubscribeAttachArgs),
+    /// Stop following the remote file. The content stays and becomes editable.
+    Detach(SubscribeSelectorArgs),
+    /// Report the state of subscriptions, from what is known locally.
+    Status(SubscribeStatusArgs),
+    /// Show how upstream's version differs from the local content.
+    Diff(SubscribeSelectorArgs),
+    /// Update subscriptions now, whatever their update rules say.
+    Pull(SubscribeUpdateArgs),
+    /// Check every subscription and apply updates as its rule allows.
+    Sync,
+    /// Set what sync does with one subscription.
+    Rule(SubscribeRuleArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct SubscribeSelectorArgs {
+    /// Snippet title, folder/title, UUID prefix, or package path.
+    pub selector: String,
+}
+
+#[derive(Args, Debug)]
+pub struct SubscribeAddArgs {
+    /// Link to one text file: a GitHub file page, a gist, or any https:// URL.
+    pub url: String,
+    /// File to follow when the link is to a gist with several files.
+    #[arg(long, value_name = "NAME")]
+    pub file: Option<String>,
+    /// Snippet title. Defaults to a name taken from the file.
+    #[arg(long)]
+    pub title: Option<String>,
+    /// Folder to file the snippet under; created when it does not exist. Pass "" for Uncategorized.
+    #[arg(long)]
+    pub folder: Option<String>,
+    /// Tag to attach. Repeatable.
+    #[arg(long = "tag")]
+    pub tags: Vec<String>,
+    /// What sync does with this subscription. Defaults to the subscribe.update config key.
+    #[arg(long, value_enum, value_name = "RULE")]
+    pub update: Option<UpdateRuleArg>,
+}
+
+#[derive(Args, Debug)]
+pub struct SubscribeAttachArgs {
+    /// Snippet title, folder/title, UUID prefix, or package path.
+    pub selector: String,
+    /// Link to one text file: a GitHub file page, a gist, or any https:// URL.
+    pub url: String,
+    /// File to follow when the link is to a gist with several files.
+    #[arg(long, value_name = "NAME")]
+    pub file: Option<String>,
+    /// What sync does with this subscription. Defaults to the subscribe.update config key.
+    #[arg(long, value_enum, value_name = "RULE")]
+    pub update: Option<UpdateRuleArg>,
+    /// Refuse the write unless the snippet still has this fingerprint.
+    #[arg(long)]
+    pub if_hash: Option<String>,
+    /// Replace local content that differs from upstream, and bypass locked-snippet protection.
+    #[arg(long)]
+    pub force: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct SubscribeStatusArgs {
+    /// Snippet title, folder/title, UUID prefix, or package path. Without one, every subscription is reported.
+    #[arg(conflicts_with = "all")]
+    pub selector: Option<String>,
+    /// Report every subscription in the library. This is the default.
+    #[arg(long)]
+    pub all: bool,
+    /// Ask upstream first instead of reporting only what is known locally. Changes no snippet.
+    #[arg(long)]
+    pub check: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct SubscribeUpdateArgs {
+    /// Snippet title, folder/title, UUID prefix, or package path. Repeatable.
+    #[arg(
+        value_name = "SELECTOR",
+        conflicts_with = "all",
+        required_unless_present = "all"
+    )]
+    pub selectors: Vec<String>,
+    /// Update every subscription in the library.
+    #[arg(long)]
+    pub all: bool,
+    /// Replace local edits with upstream's version, and bypass locked-snippet protection.
+    #[arg(long)]
+    pub force: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct SubscribeRuleArgs {
+    /// Snippet title, folder/title, UUID prefix, or package path.
+    pub selector: String,
+    /// What sync does with this subscription.
+    #[arg(value_enum)]
+    pub rule: RuleArg,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+pub enum UpdateRuleArg {
+    /// Leave it alone; only pull updates it.
+    Manual,
+    /// Report that an update is available.
+    Check,
+    /// Write the update.
+    Apply,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+pub enum RuleArg {
+    /// Leave it alone; only pull updates it.
+    Manual,
+    /// Report that an update is available.
+    Check,
+    /// Write the update.
+    Apply,
+    /// Follow the subscribe.update config key.
+    Inherit,
+}
+
+#[derive(Args, Debug)]
 pub struct ManArgs {
     #[command(subcommand)]
     pub command: ManCommand,
@@ -930,6 +1069,7 @@ pub enum KeyModeArg {
     Help,
     Git,
     Gist,
+    Subscribe,
 }
 
 #[derive(Subcommand, Debug)]

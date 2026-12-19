@@ -1,5 +1,6 @@
 pub mod app;
 pub mod bottom_bar;
+mod browser;
 pub mod command;
 pub mod editor;
 pub mod event;
@@ -19,6 +20,7 @@ pub mod selection;
 pub mod sidebar;
 pub mod snippet_list;
 pub mod state;
+pub mod subscribe_panel;
 pub mod theme;
 pub mod top_bar;
 pub mod trash;
@@ -77,6 +79,7 @@ pub fn run(library: Library, config: &AppConfig) -> Result<()> {
     let (sender, receiver) = mpsc::channel();
     app.set_git_sender(sender.clone());
     app.set_gist_sender(sender.clone());
+    app.set_subscribe_sender(sender.clone());
     app.spawn_git_probe();
     let _watcher = event::start_watcher(app.library.root(), sender)?;
 
@@ -156,7 +159,8 @@ pub fn run(library: Library, config: &AppConfig) -> Result<()> {
             }
         }
         if dirty {
-            if let Err(error) = app.rescan() {
+            // This includes the files that a background update just wrote.
+            if let Err(error) = app.keeping_preview_scroll(App::rescan) {
                 app.set_status(error.to_string(), StatusLevel::Error);
             }
             needs_redraw = true;
@@ -174,6 +178,9 @@ pub fn run(library: Library, config: &AppConfig) -> Result<()> {
         }
         app.tick_git();
         app.tick_auto_backup();
+        if app.tick_startup_sync() {
+            needs_redraw = true;
+        }
         if !effects.is_empty() {
             for effect in effects {
                 execute_effect(effect, &mut app, &mut terminal, &mut guard)?;
@@ -181,6 +188,8 @@ pub fn run(library: Library, config: &AppConfig) -> Result<()> {
             needs_redraw = true;
         }
     }
+    // Some ways to quit do not pass through `request_quit` again.
+    app.finish_subscription_run();
     let _ = app.session_state().save();
     Ok(())
 }
@@ -203,6 +212,7 @@ fn handle_app_event(app: &mut App, event: event::AppEvent, dirty: &mut bool) {
         } => app.handle_git_auto_committed(outcome, status, elapsed),
         event::AppEvent::GitFinished(result) => app.handle_git_task(result),
         event::AppEvent::GistFinished(result) => app.handle_gist_task(result),
+        event::AppEvent::Subscribe(event) => app.handle_subscribe_event(event),
     }
 }
 
@@ -245,7 +255,7 @@ fn execute_effect(
             }
             Err(error) => app.set_status(error.to_string(), StatusLevel::Error),
         },
-        Effect::OpenInGuiEditor { path } => {
+        Effect::OpenInGuiEditor { path, notice } => {
             let gui_editor = app.gui_editor_cmd.as_deref().unwrap_or("code");
             let editor_name = command::gui_editor_name(Some(gui_editor))
                 .unwrap_or_else(|| "GUI editor".to_owned());
@@ -268,7 +278,10 @@ fn execute_effect(
                         .file_name()
                         .and_then(|value| value.to_str())
                         .unwrap_or("file");
-                    app.set_status(format!("opened {name} in {editor_name}"), StatusLevel::Info);
+                    app.set_status(
+                        gui_opened_message(name, &editor_name, notice),
+                        StatusLevel::Info,
+                    );
                 }
                 Err(error) => {
                     app.set_status(
@@ -278,6 +291,10 @@ fn execute_effect(
                 }
             }
         }
+        Effect::OpenUrl(url) => match browser::open(&url) {
+            Ok(()) => app.set_status("opened in the browser", StatusLevel::Info),
+            Err(error) => app.set_status(error.to_string(), StatusLevel::Error),
+        },
         Effect::RunGit(action) => {
             // Only Init uses interactive mode (needs terminal for first-time
             // setup). All other actions are spawned as background tasks.
@@ -392,6 +409,13 @@ impl Drop for PanicHookGuard {
     }
 }
 
+fn gui_opened_message(name: &str, editor: &str, notice: Option<&str>) -> String {
+    match notice {
+        Some(notice) => format!("opened {name} in {editor}; {notice}"),
+        None => format!("opened {name} in {editor}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,5 +474,17 @@ mod tests {
         );
         assert!(!app.git.auto_commit_in_flight);
         assert_eq!(app.git.last_commit_error.as_deref(), Some("commit blocked"));
+    }
+
+    #[test]
+    fn gui_opened_status_keeps_the_subscription_notice() {
+        assert_eq!(
+            super::gui_opened_message("a.md", "Zed", None),
+            "opened a.md in Zed"
+        );
+        assert_eq!(
+            super::gui_opened_message("a.md", "Zed", Some("changes will count as local edits")),
+            "opened a.md in Zed; changes will count as local edits"
+        );
     }
 }

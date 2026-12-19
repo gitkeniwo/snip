@@ -68,7 +68,8 @@ pub(crate) fn create_snippet_unlocked(
 
     let fragment_id = options.fragment_id.unwrap_or_else(Uuid::new_v4);
     let fragment_title = options.fragment_title.as_deref().unwrap_or("Fragment");
-    let fragment_file = fragment_relative_path(1, title, language);
+    let fragment_file =
+        fragment_relative_path(1, options.file_title.as_deref().unwrap_or(title), language);
     atomic_write(
         &resolve_managed_path(&stage, &fragment_file)?,
         options.content.as_bytes(),
@@ -100,6 +101,7 @@ pub(crate) fn create_snippet_unlocked(
             file: fragment_file,
             note: note_path,
             source_language: options.source_language.clone(),
+            subscription: options.subscription.clone(),
             extra: toml::Table::new(),
         }],
         extra: toml::Table::new(),
@@ -127,6 +129,10 @@ pub fn edit_snippet(
 ) -> Result<(Snippet, ChangeSet)> {
     let _lock = library.lock()?;
     let snippet = library.resolve_one(selector)?;
+    // Before the lock check, whose advice to pass --force would not help here.
+    if options.content.is_some() {
+        ensure_content_editable(&snippet, options.fragment_selector.as_deref())?;
+    }
     if !is_unlock_only(options) {
         ensure_mutable(&snippet, options.force)?;
     }
@@ -451,6 +457,23 @@ pub(crate) fn ensure_mutable(snippet: &Snippet, force: bool) -> Result<()> {
             "snippet {} is locked; pass --force to modify it",
             snippet.id
         )));
+    }
+    Ok(())
+}
+
+/// A subscribed fragment mirrors its upstream, so its content is read-only here
+/// whether or not the caller passes `force`. Also worth calling before opening
+/// an editor, so that nothing is typed in vain.
+pub fn ensure_content_editable(snippet: &Snippet, fragment_selector: Option<&str>) -> Result<()> {
+    let index = resolve_fragment_index(snippet, fragment_selector)?;
+    if let Some(subscription) = &snippet.fragments[index].subscription {
+        return Err(SnipError::conflict(format!(
+            "fragment {} of {} is read-only: its content follows {}",
+            index + 1,
+            snippet.title,
+            subscription.url
+        ))
+        .with_hint("run snip subscribe detach <selector> to edit it locally"));
     }
     Ok(())
 }

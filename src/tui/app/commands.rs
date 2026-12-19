@@ -73,6 +73,114 @@ pub(crate) fn has_gist(app: &App) -> CommandState {
         CommandState::Disabled("this snippet has no gist")
     }
 }
+
+const DIFF_OPEN: CommandState = CommandState::Disabled("close the diff first");
+const RUN_ACTIVE: CommandState = CommandState::Disabled("a subscription check is running");
+
+pub(crate) fn has_subscription(app: &App) -> CommandState {
+    match app.selected_snippet() {
+        None => CommandState::Disabled("no snippet selected"),
+        Some(snippet) if snippet.subscribed_fragment().is_none() => {
+            CommandState::Disabled("this snippet is not subscribed")
+        }
+        Some(_) => CommandState::Enabled,
+    }
+}
+/// For the actions that the diff view does not offer.
+pub(crate) fn no_subscription_diff(app: &App) -> CommandState {
+    // A diff asked for from the list is already open while it is fetched.
+    if app.subscribe.view.is_some() || app.subscribe.direct {
+        DIFF_OPEN
+    } else {
+        CommandState::Enabled
+    }
+}
+pub(crate) fn can_change_subscription(app: &App) -> CommandState {
+    match no_subscription_diff(app) {
+        CommandState::Enabled => has_subscription(app),
+        state => state,
+    }
+}
+pub(crate) fn can_update_subscription(app: &App) -> CommandState {
+    if app.subscribe.view.is_some() {
+        return can_apply_diff(app);
+    }
+    match can_change_subscription(app) {
+        CommandState::Enabled => {}
+        state => return state,
+    }
+    if app.selected_snippet().is_some_and(|snippet| snippet.locked) {
+        CommandState::Disabled("snippet is locked; use the CLI with --force")
+    } else if app.subscribe.run.is_some() {
+        RUN_ACTIVE
+    } else {
+        CommandState::Enabled
+    }
+}
+pub(crate) fn can_check_subscription(app: &App) -> CommandState {
+    match can_change_subscription(app) {
+        CommandState::Enabled if app.subscribe.run.is_some() => RUN_ACTIVE,
+        state => state,
+    }
+}
+pub(crate) fn can_apply_diff(app: &App) -> CommandState {
+    let Some(view) = &app.subscribe.view else {
+        return CommandState::Disabled("no diff is open");
+    };
+    if app
+        .catalog
+        .get(view.snippet_id())
+        .is_some_and(|snippet| snippet.locked)
+    {
+        CommandState::Disabled("snippet is locked; use the CLI with --force")
+    } else if app.subscribe.run.is_some() {
+        RUN_ACTIVE
+    } else if app.subscribe.is_writing() {
+        CommandState::Disabled("a subscription is being saved")
+    } else {
+        CommandState::Enabled
+    }
+}
+pub(crate) fn can_run_subscriptions(app: &App) -> CommandState {
+    if no_subscription_diff(app) != CommandState::Enabled {
+        DIFF_OPEN
+    } else if app.subscriptions.is_empty() {
+        CommandState::Disabled("nothing is subscribed")
+    } else if app.subscribe.run.is_some() {
+        RUN_ACTIVE
+    } else {
+        CommandState::Enabled
+    }
+}
+pub(crate) fn can_add_subscription(app: &App) -> CommandState {
+    if no_subscription_diff(app) != CommandState::Enabled {
+        DIFF_OPEN
+    } else if app.subscribe.is_writing() {
+        CommandState::Disabled("a subscription is being saved")
+    } else {
+        CommandState::Enabled
+    }
+}
+pub(crate) fn can_attach_subscription(app: &App) -> CommandState {
+    match can_add_subscription(app) {
+        CommandState::Enabled => {}
+        state => return state,
+    }
+    let Some(snippet) = app.selected_snippet() else {
+        return CommandState::Disabled("no snippet selected");
+    };
+    if snippet.subscribed_fragment().is_some() {
+        CommandState::Disabled("this snippet is already subscribed")
+    } else if crate::gist::find(snippet).is_some() {
+        CommandState::Disabled("a published snippet cannot be subscribed")
+    } else if snippet.loaded_fragments.len() != 1 {
+        CommandState::Disabled("only a snippet with one fragment can be subscribed")
+    } else if snippet.locked {
+        CommandState::Disabled("snippet is locked; use the CLI with --force")
+    } else {
+        CommandState::Enabled
+    }
+}
 pub(crate) fn has_folder(app: &App) -> CommandState {
     if matches!(
         app.sidebar.selected().map(|row| &row.item),
@@ -252,6 +360,8 @@ pub(crate) fn ui_dismiss(app: &mut App) -> Vec<Effect> {
     if let Some(grab) = app.fragment_grab.take() {
         app.preview_target = crate::tui::preview::PreviewTarget::Fragment(grab.origin);
         app.set_status("move cancelled", StatusLevel::Info);
+    } else if app.subscribe.open {
+        app.dismiss_subscribe_panel();
     } else if app.gist.open {
         app.gist.open = false;
     } else if app.git.open {
@@ -381,6 +491,7 @@ pub(crate) fn git_toggle_console(app: &mut App) -> Vec<Effect> {
     app.search.active = false;
     app.trash.open = false;
     app.gist.open = false;
+    app.close_subscribe_panel();
     app.git.open = true;
     app.refresh_git_async_or_sync();
     Vec::new()
@@ -394,7 +505,7 @@ effect!(git_auto_pull, app => app.toggle_auto_pull());
 effect!(git_backup_on_quit, app => app.toggle_backup_on_quit());
 effect!(git_pause, app => app.toggle_auto_backup());
 effect!(git_interval, app => app.open_auto_commit_interval());
-effect!(gist_toggle_panel, app => if app.gist.open { app.gist.open = false } else { app.show_help = false; app.help.close(); app.search.active = false; app.trash.open = false; app.git.open = false; app.gist.open = true });
+effect!(gist_toggle_panel, app => if app.gist.open { app.gist.open = false } else { app.show_help = false; app.help.close(); app.search.active = false; app.trash.open = false; app.git.open = false; app.close_subscribe_panel(); app.gist.open = true });
 effect!(gist_push, app => app.push_gist(false));
 effect!(gist_push_public, app => app.push_gist(true));
 effect!(gist_copy_url, app => app.copy_gist_url());
@@ -403,7 +514,26 @@ effect!(gist_attach, app => app.open_gist_attach_modal());
 effect!(gist_detach, app => app.open_gist_detach_modal());
 effect!(gist_delete, app => app.open_gist_delete_modal());
 effect!(gist_verify, app => app.verify_gist());
+effect!(subscribe_toggle_panel, app => if app.subscribe.open { app.close_subscribe_panel() } else { app.open_subscribe_panel() });
+effect!(subscribe_update, app => app.update_subscription());
+effect!(subscribe_diff, app => app.review_subscription());
+effect!(subscribe_check, app => app.check_subscription());
+effect!(subscribe_apply_diff, app => app.apply_reviewed_diff());
+effect!(subscribe_cycle_rule, app => app.cycle_subscription_rule());
+effect!(subscribe_detach, app => app.open_subscription_detach());
+effect!(subscribe_cycle_startup_rule, app => app.cycle_startup_rule());
+effect!(subscribe_check_all, app => app.check_subscriptions());
+effect!(subscribe_update_all, app => app.update_all_subscriptions());
+effect!(subscribe_new, app => app.open_subscribe_url(None));
+effect!(subscribe_attach, app => app.open_subscribe_attach());
+pub(crate) fn subscribe_open_browser(app: &mut App) -> Vec<Effect> {
+    app.open_subscription_in_browser()
+}
+pub(crate) fn subscribe_copy_url(app: &mut App) -> Vec<Effect> {
+    app.copy_subscription_url()
+}
 effect!(library_toggle_published, app => app.toggle_published_filter());
+effect!(library_toggle_subscribed, app => app.toggle_subscribed_filter());
 effect!(trash_restore, app => app.restore_selected_trash());
 effect!(trash_purge, app => app.purge_selected_trash());
 

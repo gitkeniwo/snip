@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::domain::UpdateRule;
 use crate::error::{Result, SnipError};
 use crate::filesystem::{atomic_write, normalize_tags};
 use crate::sort::SortMode;
@@ -177,6 +178,15 @@ pub struct GitConfig {
     pub extra: toml::Table,
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SubscribeConfig {
+    /// Rule for subscriptions that do not set their own.
+    #[serde(default)]
+    pub update: UpdateRule,
+    #[serde(flatten)]
+    pub extra: toml::Table,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AppConfig {
     pub schema_version: u32,
@@ -210,6 +220,8 @@ pub struct AppConfig {
     pub tui: Option<TuiConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git: Option<GitConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subscribe: Option<SubscribeConfig>,
     #[serde(flatten)]
     pub extra: toml::Table,
 }
@@ -233,6 +245,7 @@ impl Default for AppConfig {
             default_tags: Vec::new(),
             tui: None,
             git: None,
+            subscribe: None,
             extra: toml::Table::new(),
         }
     }
@@ -242,6 +255,13 @@ impl AppConfig {
     /// The configured GUI editor command, preferring the vendor-neutral key.
     pub fn gui_editor_command(&self) -> Option<&str> {
         self.gui_editor.as_deref().or(self.vscode_cmd.as_deref())
+    }
+
+    /// The update rule for subscriptions that do not set their own.
+    pub fn subscribe_update(&self) -> UpdateRule {
+        self.subscribe
+            .as_ref()
+            .map_or_else(UpdateRule::default, |config| config.update)
     }
 
     /// Load the user configuration, or return defaults when the file is absent.

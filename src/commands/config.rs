@@ -3,9 +3,10 @@ use serde_json::json;
 use snip::Library;
 use snip::config::{
     AppConfig, ColorSetting, ConfigKey, CopyPathStyle, EDITOR_CWD_VALUES, EditorCwdSetting,
-    GitConfig, OutputSetting, PreviewRenderSetting, TuiConfig, TuiDensitySetting, TuiThemeSetting,
-    config_path,
+    GitConfig, OutputSetting, PreviewRenderSetting, SubscribeConfig, TuiConfig, TuiDensitySetting,
+    TuiThemeSetting, config_path,
 };
+use snip::domain::{UPDATE_RULE_VALUES, UpdateRule};
 use snip::error::{Result, SnipError};
 use snip::sort::SortMode;
 use std::io;
@@ -291,6 +292,14 @@ fn set_config_value(config: &mut AppConfig, key: ConfigKey, value: &str) -> Resu
                 .get_or_insert_with(GitConfig::default)
                 .backup_on_quit = parse_bool(value)?;
         }
+        ConfigKey::SubscribeUpdate => {
+            config
+                .subscribe
+                .get_or_insert_with(SubscribeConfig::default)
+                .update = value.to_ascii_lowercase().parse().map_err(|()| {
+                SnipError::usage(format!("subscribe-update must be {UPDATE_RULE_VALUES}"))
+            })?;
+        }
     }
     Ok(())
 }
@@ -363,6 +372,12 @@ fn unset_config_value(config: &mut AppConfig, key: ConfigKey) {
                 .git
                 .get_or_insert_with(GitConfig::default)
                 .backup_on_quit = false
+        }
+        ConfigKey::SubscribeUpdate => {
+            config
+                .subscribe
+                .get_or_insert_with(SubscribeConfig::default)
+                .update = UpdateRule::default()
         }
     }
 }

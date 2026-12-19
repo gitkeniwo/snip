@@ -1,9 +1,11 @@
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use super::selection::text_width;
 use super::theme::TuiTheme;
 use super::widgets;
+use crate::keys::{Keymap, Mode};
+use crate::tui::command::CommandId;
 
 pub fn title_line(name: &str, theme: TuiTheme) -> Line<'static> {
     Line::from(Span::styled(
@@ -16,6 +18,11 @@ pub fn title_line(name: &str, theme: TuiTheme) -> Line<'static> {
 }
 
 pub fn section(label: &str, width: usize, theme: TuiTheme) -> Line<'static> {
+    section_in(label, width, theme.accent_alt, theme)
+}
+
+/// A [`section`] whose label takes a panel's own colour.
+pub fn section_in(label: &str, width: usize, color: Color, theme: TuiTheme) -> Line<'static> {
     // Two cells, so the label starts in the same column as the indented
     // key/value and checkbox rows beneath it.
     let prefix = "─ ";
@@ -25,9 +32,7 @@ pub fn section(label: &str, width: usize, theme: TuiTheme) -> Line<'static> {
         Span::styled(prefix, Style::default().fg(theme.rule)),
         Span::styled(
             label.to_owned(),
-            Style::default()
-                .fg(theme.accent_alt)
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(color).add_modifier(Modifier::BOLD),
         ),
         Span::styled(
             format!(" {}", "─".repeat(suffix_width)),
@@ -43,6 +48,24 @@ pub fn key_value(key: &str, value: String, width: usize, theme: TuiTheme) -> Lin
         Span::styled(key, Style::default().fg(theme.muted)),
         Span::styled(value, Style::default().fg(theme.bar_fg)),
     ])
+}
+
+/// Every chord of some commands, or a dash when they have none.
+pub(super) fn binding_label(keymap: &Keymap, bindings: &[(Mode, CommandId)]) -> String {
+    let mut labels = Vec::new();
+    for (mode, command) in bindings {
+        for chord in keymap.chords_for(&[*mode], *command) {
+            let label = chord.display();
+            if !labels.contains(&label) {
+                labels.push(label);
+            }
+        }
+    }
+    if labels.is_empty() {
+        "—".to_owned()
+    } else {
+        labels.join(" / ")
+    }
 }
 
 #[cfg(test)]

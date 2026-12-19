@@ -1,0 +1,224 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH snip-subscribe 1 "" "snip 0.7.0" "Snip Manual"
+.SH "NAME"
+snip\-subscribe \- keep fragments up to date with remote text files
+.SH "SYNOPSIS"
+\fBsnip subscribe\fR [\fB\-h\fR|\fB\-\-help\fR] <\fIsubcommands\fR>
+\fBsnip subscribe add\fR [\fB\-\-file\fR] [\fB\-\-title\fR] [\fB\-\-folder\fR] [\fB\-\-tag\fR] [\fB\-\-update\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fIURL\fR> 
+\fBsnip subscribe attach\fR [\fB\-\-file\fR] [\fB\-\-update\fR] [\fB\-\-if\-hash\fR] [\fB\-\-force\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fISELECTOR\fR> <\fIURL\fR> 
+\fBsnip subscribe detach\fR [\fB\-h\fR|\fB\-\-help\fR] <\fISELECTOR\fR> 
+\fBsnip subscribe status\fR [\fB\-\-all\fR] [\fB\-\-check\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fISELECTOR\fR] 
+\fBsnip subscribe diff\fR [\fB\-h\fR|\fB\-\-help\fR] <\fISELECTOR\fR> 
+\fBsnip subscribe pull\fR [\fB\-\-all\fR] [\fB\-\-force\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fISELECTOR\fR] 
+\fBsnip subscribe sync\fR [\fB\-h\fR|\fB\-\-help\fR] 
+\fBsnip subscribe rule\fR [\fB\-h\fR|\fB\-\-help\fR] <\fISELECTOR\fR> <\fIRULE\fR> 
+.SH "DESCRIPTION"
+Keep a fragment up to date with a text file at a remote URL. The file is stored in the library like any other fragment, so it is searchable, has history in Git, and works offline, but its content is read\-only: snip edit refuses to change it, with or without \-\-force. Titles, notes, the README, tags, and the folder stay editable.
+.PP
+add creates a snippet from a link and attach does the same for an existing snippet with one fragment. Both accept the link from the browser: a GitHub file page, a raw GitHub link, a gist, or any other https:// URL that returns text. A link pinned to one commit is changed to follow the latest version, with a note. A gist with several files needs \-\-file. Web pages, binary files, empty files, and files above 1 MiB are refused.
+.PP
+status reports what is known locally: current, update available, edited locally, or problem upstream. \-\-check asks upstream first. diff shows how upstream's version differs from the local content. detach stops following the URL and leaves an ordinary snippet with the same content.
+.PP
+pull updates now, whatever the update rules say. It refuses content that was modified locally, for instance through a symlink, and locked snippets; \-\-force replaces the content in both cases. sync follows each subscription's update rule: manual leaves it alone, check reports that an update is available, and apply writes it. sync always skips locked and locally modified snippets. rule sets one subscription's rule, inherit makes it follow the subscribe.update config key, and the default is check.
+.PP
+If upstream is missing or returns something unusable, the local content stays and the subscription is reported as a problem. Being offline changes nothing. The URL and a digest of the content are recorded in snippet.toml; everything else, such as the time of the last check, is kept in .snip/cache outside Git. Checking therefore never dirties a Git working tree.
+.PP
+A subscribed snippet cannot be published with snip gist.
+.PP
+Global options are described in snip(1).
+.SH "COMMANDS"
+.SS "snip subscribe"
+Keep fragments up to date with text files at remote URLs
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.SS "snip subscribe add"
+Create a snippet that follows a remote text file
+.TP
+\fB\-\-file\fR \fI<NAME>\fR
+File to follow when the link is to a gist with several files
+.TP
+\fB\-\-title\fR \fI<TITLE>\fR
+Snippet title. Defaults to a name taken from the file
+.TP
+\fB\-\-folder\fR \fI<FOLDER>\fR
+Folder to file the snippet under; created when it does not exist. Pass "" for Uncategorized
+.TP
+\fB\-\-tag\fR \fI<TAGS>\fR
+Tag to attach. Repeatable
+.TP
+\fB\-\-update\fR \fI<RULE>\fR
+What sync does with this subscription. Defaults to the subscribe.update config key
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+manual: Leave it alone; only pull updates it
+.IP \(bu 2
+check: Report that an update is available
+.IP \(bu 2
+apply: Write the update
+.RE
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fIURL\fR>
+Link to one text file: a GitHub file page, a gist, or any https:// URL
+.SS "snip subscribe attach"
+Make an existing snippet with one fragment follow a remote text file
+.TP
+\fB\-\-file\fR \fI<NAME>\fR
+File to follow when the link is to a gist with several files
+.TP
+\fB\-\-update\fR \fI<RULE>\fR
+What sync does with this subscription. Defaults to the subscribe.update config key
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+manual: Leave it alone; only pull updates it
+.IP \(bu 2
+check: Report that an update is available
+.IP \(bu 2
+apply: Write the update
+.RE
+.TP
+\fB\-\-if\-hash\fR \fI<IF_HASH>\fR
+Refuse the write unless the snippet still has this fingerprint
+.TP
+\fB\-\-force\fR
+Replace local content that differs from upstream, and bypass locked\-snippet protection
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fISELECTOR\fR>
+Snippet title, folder/title, UUID prefix, or package path
+.TP
+<\fIURL\fR>
+Link to one text file: a GitHub file page, a gist, or any https:// URL
+.SS "snip subscribe detach"
+Stop following the remote file. The content stays and becomes editable
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fISELECTOR\fR>
+Snippet title, folder/title, UUID prefix, or package path
+.SS "snip subscribe status"
+Report the state of subscriptions, from what is known locally
+.TP
+\fB\-\-all\fR
+Report every subscription in the library. This is the default
+.TP
+\fB\-\-check\fR
+Ask upstream first instead of reporting only what is known locally. Changes no snippet
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+[\fISELECTOR\fR]
+Snippet title, folder/title, UUID prefix, or package path. Without one, every subscription is reported
+.SS "snip subscribe diff"
+Show how upstream's version differs from the local content
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+<\fISELECTOR\fR>
+Snippet title, folder/title, UUID prefix, or package path
+.SS "snip subscribe pull"
+Update subscriptions now, whatever their update rules say
+.TP
+\fB\-\-all\fR
+Update every subscription in the library
+.TP
+\fB\-\-force\fR
+Replace local edits with upstream\*(Aqs version, and bypass locked\-snippet protection
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+[\fISELECTOR\fR]
+Snippet title, folder/title, UUID prefix, or package path. Repeatable
+.SS "snip subscribe sync"
+Check every subscription and apply updates as its rule allows
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.SS "snip subscribe rule"
+Set what sync does with one subscription
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+<\fISELECTOR\fR>
+Snippet title, folder/title, UUID prefix, or package path
+.TP
+<\fIRULE\fR>
+What sync does with this subscription
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+manual: Leave it alone; only pull updates it
+.IP \(bu 2
+check: Report that an update is available
+.IP \(bu 2
+apply: Write the update
+.IP \(bu 2
+inherit: Follow the subscribe.update config key
+.RE
+.SH "EXIT STATUS"
+pull exits with an error if any subscription could not be updated: the code in snip(1) that fits the failures when they are all of one kind, such as 4 for local modifications or a lock and 3 for a missing file, and 1 otherwise. Subscriptions that succeeded stay updated.
+.PP
+sync exits 0 even if individual subscriptions fail, so that a hook is not interrupted by a missing network. Failures are in the results and on standard error.
+.SH "EXAMPLES"
+Subscribe to an agent skill and link it where the agent looks for it:
+.RS 4
+.nf
+snip subscribe add https://github.com/o/r/blob/main/skills/audit/SKILL.md \-\-folder Skills
+mkdir \-p ~/.claude/skills/audit
+ln \-s "$(snip path audit \-\-fragment 1)" ~/.claude/skills/audit/SKILL.md
+.fi
+.RE
+.PP
+Review an update, then apply it:
+.RS 4
+.nf
+snip subscribe status \-\-check
+snip subscribe diff audit
+snip subscribe pull audit
+.fi
+.RE
+.PP
+Update everything whose rule is apply at the start of each Claude Code session, in ~/.claude/settings.json:
+.RS 4
+.nf
+{
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "snip subscribe sync" }] }
+    ]
+  }
+}
+.fi
+.RE
+.SH "SEE ALSO"
+.BR snip (1),
+.BR snip\-edit (1),
+.BR snip\-query (1),
+.BR snip\-gist (1),
+.BR snip\-config (5),
+.BR sniplib (5),
+.BR snip\-agents (7)
+.SH "VERSION"
+v0.7.0

@@ -41,6 +41,9 @@ auto_commit_interval = 0
 auto_push = false
 auto_pull = false
 backup_on_quit = false
+
+[subscribe]
+update = "check"
 .fi
 .RE
 .SH "CONFIGURATION KEYS"
@@ -117,6 +120,9 @@ Pulls the upstream once when the TUI starts. Values: true | false.
 .TP
 \fBgit.backup_on_quit (snip config set git\-backup\-on\-quit)\fR
 Commits and pushes library changes when the TUI quits. Values: true | false.
+.TP
+\fBsubscribe.update (snip config set subscribe\-update)\fR
+Selects how subscriptions without their own rule follow their upstream. Values: manual | check | apply.
 .SS "File\-only keys"
 .TP
 \fBvscode_cmd (file only)\fR

@@ -313,7 +313,7 @@ fn cli_lists_checks_uses_and_exports_themes_without_a_library() {
         .output()
         .unwrap();
     let shown: Value = serde_json::from_slice(&shown.stdout).unwrap();
-    assert_eq!(shown["ui"].as_object().unwrap().len(), 18);
+    assert_eq!(shown["ui"].as_object().unwrap().len(), 19);
 
     theme_command(config_home, &["theme", "check", "dark-gruvbox"])
         .assert()
@@ -500,7 +500,7 @@ fn cli_imports_base16_schemes() {
     assert!(dry_run.status.success());
     let dry_run: Value = serde_json::from_slice(&dry_run.stdout).unwrap();
     assert!(dry_run["path"].is_null());
-    assert_eq!(dry_run["theme"]["ui"].as_object().unwrap().len(), 18);
+    assert_eq!(dry_run["theme"]["ui"].as_object().unwrap().len(), 19);
     assert!(!config_home.join("snip/themes/dry-run.toml").exists());
 
     theme_command(

@@ -26,7 +26,7 @@ SNIP_LIBRARY selects a library when --library is absent.
 
 SNIP_TUI_THEME temporarily selects the TUI theme.
 
-SNIP_GH_BIN overrides the gh executable used by gist commands.
+SNIP_GH_BIN overrides the gh executable used by gist and subscribe commands, and SNIP_CURL_BIN the curl executable used by subscribe.
 
 SNIP_CLIPBOARD selects the clipboard strategy: system uses only the local system clipboard, osc52 writes only through the OSC 52 terminal escape, and auto (the default) prefers OSC 52 over SSH and the system clipboard otherwise.
 
@@ -51,4 +51,4 @@ Open a specific library in the terminal browser:
     snip --library ~/Notes.sniplib tui
 
 %%SEE ALSO
-snip-tui(1), snip-query(1), snip-create(1), snip-edit(1), snip-trash(1), snip-git(1), snip-gist(1), sniplib(5), snip-config(5), snip-agents(7)
+snip-tui(1), snip-query(1), snip-create(1), snip-edit(1), snip-trash(1), snip-git(1), snip-gist(1), snip-subscribe(1), sniplib(5), snip-config(5), snip-agents(7)

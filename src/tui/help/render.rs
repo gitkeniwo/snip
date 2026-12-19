@@ -520,6 +520,7 @@ fn group_color(group: HelpGroup, theme: TuiTheme) -> Color {
         HelpGroup::Mode(Mode::Fragment) | HelpGroup::Mode(Mode::FragmentGrab) => theme.warning,
         HelpGroup::Mode(Mode::Trash) => theme.error,
         HelpGroup::Mode(Mode::Git) => theme.accent_alt,
+        HelpGroup::Mode(Mode::Subscribe) => theme.subscribe,
         HelpGroup::Mode(Mode::Gist) | HelpGroup::Mode(Mode::Search) => theme.success,
         HelpGroup::Mode(Mode::Help) | HelpGroup::HelpControls => theme.muted,
         HelpGroup::Numbers | HelpGroup::Mouse | HelpGroup::System => theme.success,
@@ -685,6 +686,7 @@ fn context_label(mode: Mode) -> &'static str {
         Mode::Help => "Help",
         Mode::Git => "Git console",
         Mode::Gist => "Gist panel",
+        Mode::Subscribe => "Subscribe panel",
         Mode::Search => "Search",
     }
 }

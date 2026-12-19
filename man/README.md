@@ -10,10 +10,10 @@ Short compatibility pages are real generated stubs that point readers to their
 grouped page; they do not use `.so`, so they also work from release archives and
 `snip man show`.
 
-The 15 command pages in section 1 are `snip`, `snip-tui`, `snip-query`,
+The 16 command pages in section 1 are `snip`, `snip-tui`, `snip-query`,
 `snip-create`, `snip-edit`, `snip-trash`, `snip-init`, `snip-doctor`,
-`snip-git`, `snip-gist`, `snip-config`, `snip-theme`, `snip-keys`, `snip-man`,
-and `snip-completion`. Section 5 contains `sniplib`, `snip-config`, `snip-keys`,
+`snip-git`, `snip-gist`, `snip-subscribe`, `snip-config`, `snip-theme`,
+`snip-keys`, `snip-man`, and `snip-completion`. Section 5 contains `sniplib`, `snip-config`, `snip-keys`,
 and `snip-theme`; section 7 contains `snip-agents`.
 
 The committed pages always describe the complete default command tree,

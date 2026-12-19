@@ -7,8 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Subscriptions.** `snip subscribe add <URL>` creates a snippet that follows a
+  text file on GitHub, in a gist, or at any `https://` URL; `attach` does the
+  same for an existing snippet. The content is stored and versioned in the
+  library but read-only until `detach`. `status` reports the state offline
+  (`--check` asks upstream), `diff` shows an update, `pull` applies it, and
+  `sync` goes through all subscriptions by their rule (`manual`, `check`, or
+  `apply`; set with `rule` or the `subscribe.update` config key). Updates keep
+  file paths, so symlinks to a subscribed file stay valid, and never replace
+  local edits without `--force`.
+- **Subscriptions in the TUI.** Subscribed snippets are tagged `[sub]` in the
+  preview, name their source there, and have an `S` badge and a `Subscribed`
+  sidebar filter. On a selected one, `u` updates, `c` checks, `D` shows the
+  update as a diff, and `o` opens the source. `Ctrl-f` opens a panel that does
+  the same for one or all of them, creates snippets from a link, subscribes
+  existing ones, and sets what happens on startup, when the update rules are
+  followed in the background like `snip subscribe sync`.
+- **A `subscribe` theme role**, the colour of subscriptions. Themes without it
+  use `accent_alt`.
+- **`snip list --subscribed`**, and a `subscribed` field on full `list` rows.
+
 ### Changed
 
+- A change made outside the TUI no longer scrolls the preview back to the top.
+- `snip edit` refuses the content of a subscribed fragment before opening the
+  editor.
 - `snip edit --unlock` no longer needs `--force` on a locked snippet. It must be
   the only change in the call; `--unlock` combined with other edits is still a
   `conflict` (exit 4) without `--force`, and `--if-hash` is still enforced.

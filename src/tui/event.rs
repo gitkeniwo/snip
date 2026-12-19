@@ -7,8 +7,9 @@ use notify_debouncer_mini::{Config, DebounceEventResult, Debouncer, new_debounce
 
 use crate::error::{Result, SnipError};
 use crate::git::ActionOutcome;
+use crate::tui::app::SubscribeEvent;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum AppEvent {
     FsChanged,
     GitProbed {
@@ -27,6 +28,7 @@ pub enum AppEvent {
     },
     GitFinished(GitTaskResult),
     GistFinished(GistTaskResult),
+    Subscribe(SubscribeEvent),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -126,10 +128,10 @@ mod tests {
             start_watcher_with::<notify::PollWatcher>(temporary.path(), notify_config, sender)
                 .unwrap();
         std::fs::write(temporary.path().join("changed.txt"), "changed").unwrap();
-        assert_eq!(
+        assert!(matches!(
             receiver.recv_timeout(Duration::from_secs(5)).unwrap(),
             AppEvent::FsChanged
-        );
+        ));
     }
 
     #[test]

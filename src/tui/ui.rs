@@ -15,9 +15,11 @@ use super::preview;
 use super::selection::text_width;
 use super::snippet_list;
 use super::state::Pane;
+use super::subscribe_panel;
 use super::top_bar;
 use super::trash;
 use super::widgets;
+use crate::subscribe::SubState;
 
 pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
     let area = frame.area();
@@ -75,6 +77,9 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
     if app.gist.open && app.modal.is_none() {
         gist_panel::draw_gist(frame, area, app);
     }
+    if app.subscribe.open && app.modal.is_none() {
+        subscribe_panel::draw_subscribe(frame, area, app);
+    }
     palette::draw_palette(frame, area, app);
     if let Some(ref mut modal) = app.modal {
         modal::draw_modal(frame, area, modal, app.theme);
@@ -83,6 +88,16 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
 
 fn draw_sidebar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let content_width = area.width.saturating_sub(3) as usize;
+    let updates = app
+        .subscriptions
+        .values()
+        .filter(|badge| badge.state == SubState::Update)
+        .count();
+    let subscribed_marker = if app.subscription_check_running {
+        Some(("…".to_owned(), app.theme.muted))
+    } else {
+        (updates > 0).then(|| (format!("↓{updates}"), app.theme.accent))
+    };
     let items = app
         .sidebar
         .rows
@@ -110,15 +125,20 @@ fn draw_sidebar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
                     Style::default().fg(app.theme.muted),
                     Style::default().fg(app.theme.muted),
                 ),
-                super::state::SidebarItem::Published => {
+                super::state::SidebarItem::Published | super::state::SidebarItem::Subscribed => {
                     // Two cells, like every other sidebar icon, so the labels
                     // stay in one column; filled means the filter is on.
-                    let (marker, marker_style) = if app.filter.published {
+                    let on = if row.item == super::state::SidebarItem::Published {
+                        app.filter.published
+                    } else {
+                        app.filter.subscribed
+                    };
+                    let (marker, marker_style) = if on {
                         ("◉ ", Style::default().fg(app.theme.accent))
                     } else {
                         ("○ ", Style::default().fg(app.theme.muted))
                     };
-                    let label_style = if app.filter.published {
+                    let label_style = if on {
                         Style::default()
                             .fg(app.theme.accent)
                             .add_modifier(Modifier::BOLD)
@@ -157,14 +177,27 @@ fn draw_sidebar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
                 + text_width(icon) as usize
                 + text_width(&row.label) as usize
                 + count.len();
-            let padding = " ".repeat(content_width.saturating_sub(used).max(1));
+            // The marker goes before the count, and only when the label, the
+            // marker and the count still have a space between each of them.
+            let marker = subscribed_marker.as_ref().filter(|(marker, _)| {
+                row.item == super::state::SidebarItem::Subscribed
+                    && used + usize::from(text_width(marker)) + 2 <= content_width
+            });
+            let marker_width = marker.map_or(0, |(marker, _)| usize::from(text_width(marker)) + 1);
+            let padding = " ".repeat(content_width.saturating_sub(used + marker_width).max(1));
 
-            let spans = vec![
+            let mut spans = vec![
                 Span::raw(indent),
                 Span::styled(icon, icon_style),
                 Span::styled(format!("{}{}", row.label, padding), label_style),
-                Span::styled(count, Style::default().fg(app.theme.muted)),
             ];
+            if let Some((marker, color)) = marker {
+                spans.push(Span::styled(
+                    format!("{marker} "),
+                    Style::default().fg(*color),
+                ));
+            }
+            spans.push(Span::styled(count, Style::default().fg(app.theme.muted)));
             ListItem::new(Line::from(spans))
         })
         .collect::<Vec<_>>();

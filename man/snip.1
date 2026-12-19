@@ -152,6 +152,9 @@ Run Git operations scoped to this library
 snip\-gist(1)
 Publish snippets to GitHub Gists through the gh CLI
 .TP
+snip\-subscribe(1)
+Keep fragments up to date with text files at remote URLs
+.TP
 snip\-man(1)
 Install, inspect, or export the embedded manual pages
 .TP
@@ -174,7 +177,7 @@ SNIP_LIBRARY selects a library when \-\-library is absent.
 .PP
 SNIP_TUI_THEME temporarily selects the TUI theme.
 .PP
-SNIP_GH_BIN overrides the gh executable used by gist commands.
+SNIP_GH_BIN overrides the gh executable used by gist and subscribe commands, and SNIP_CURL_BIN the curl executable used by subscribe.
 .PP
 SNIP_CLIPBOARD selects the clipboard strategy: system uses only the local system clipboard, osc52 writes only through the OSC 52 terminal escape, and auto (the default) prefers OSC 52 over SSH and the system clipboard otherwise.
 .PP
@@ -209,6 +212,7 @@ snip \-\-library ~/Notes.sniplib tui
 .BR snip\-trash (1),
 .BR snip\-git (1),
 .BR snip\-gist (1),
+.BR snip\-subscribe (1),
 .BR sniplib (5),
 .BR snip\-config (5),
 .BR snip\-agents (7)

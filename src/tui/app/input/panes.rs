@@ -7,6 +7,9 @@ use super::super::types::App;
 
 impl App {
     pub(in super::super) fn navigate_down(&mut self) {
+        if self.subscribe.open {
+            return self.subscribe.scroll_by(1);
+        }
         let fragment_count = self
             .selected_snippet()
             .map_or(0, |snippet| snippet.loaded_fragments.len());
@@ -30,6 +33,9 @@ impl App {
     }
 
     pub(in super::super) fn navigate_up(&mut self) {
+        if self.subscribe.open {
+            return self.subscribe.scroll_by(-1);
+        }
         if let Some(grab) = self.fragment_grab.as_mut() {
             grab.current = grab.current.saturating_sub(1);
         } else if self.show_help {
@@ -47,6 +53,9 @@ impl App {
     }
 
     pub(in super::super) fn navigate_first(&mut self) {
+        if self.subscribe.open {
+            return self.subscribe.scroll_to(0);
+        }
         if self.trash.open && self.focus == Pane::List {
             self.trash.selected = 0;
             self.sync_trash_preview();
@@ -60,6 +69,9 @@ impl App {
     }
 
     pub(in super::super) fn navigate_last(&mut self) {
+        if self.subscribe.open {
+            return self.subscribe.scroll_to(usize::MAX);
+        }
         if self.trash.open && self.focus == Pane::List {
             self.trash.selected = self.trash.entries.len().saturating_sub(1);
             self.sync_trash_preview();
@@ -73,6 +85,9 @@ impl App {
     }
 
     pub(in super::super) fn navigate_page_down(&mut self) {
+        if self.subscribe.open {
+            return self.subscribe.scroll_half_page(1);
+        }
         if self.show_help {
             self.help.move_half_page(1);
         } else if self.trash.open && self.focus == Pane::List {
@@ -88,6 +103,9 @@ impl App {
     }
 
     pub(in super::super) fn navigate_page_up(&mut self) {
+        if self.subscribe.open {
+            return self.subscribe.scroll_half_page(-1);
+        }
         if self.show_help {
             self.help.move_half_page(-1);
         } else if self.trash.open && self.focus == Pane::List {
@@ -396,15 +414,18 @@ impl App {
         }
     }
 
-    /// Enter, or a mouse click. Only `Published` needs this: it is a lens you
-    /// flip, not a place you go, so it must not fire from mere navigation.
+    /// Enter, or a mouse click. Only `Published` and `Subscribed` need this: each
+    /// is a lens you flip, not a place you go, so it must not fire from mere navigation.
     /// Everything else is a scope and is already applied by the cursor.
     pub(super) fn activate_sidebar_row(&mut self) -> bool {
         match self.sidebar.selected().map(|row| row.item.clone()) {
+            // Stay in the sidebar: a toggle is something you flip back.
             Some(SidebarItem::Published) => {
-                self.filter.published = !self.filter.published;
-                self.refresh_visible();
-                // Stay in the sidebar: a toggle is something you flip back.
+                self.flip_published_filter();
+                false
+            }
+            Some(SidebarItem::Subscribed) => {
+                self.flip_subscribed_filter();
                 false
             }
             _ => self.sync_sidebar_filter(),
@@ -413,8 +434,8 @@ impl App {
 
     /// Applies the selected row as a *scope*, on every cursor move. `Trash` is
     /// one of those scopes — moving onto it enters the trash view and moving
-    /// off leaves again, so it needs no separate open/close step. `Published`
-    /// is excluded because a toggle that fired on hover would flip twice as the
+    /// off leaves again, so it needs no separate open/close step. The filter rows
+    /// are excluded because a toggle that fired on hover would flip twice as the
     /// cursor passed over it.
     pub(in super::super) fn sync_sidebar_filter(&mut self) -> bool {
         let item = self.sidebar.selected().map(|row| row.item.clone());
@@ -448,8 +469,10 @@ impl App {
                 self.filter.tag = Some(tag);
                 self.filter.folder = None;
             }
-            // The toggle, and non-selectable rows: never fired by navigation.
-            Some(SidebarItem::Published | SidebarItem::Header) | None => return false,
+            // The toggles, and non-selectable rows: never fired by navigation.
+            Some(SidebarItem::Published | SidebarItem::Subscribed | SidebarItem::Header) | None => {
+                return false;
+            }
         }
         self.refresh_visible();
         true

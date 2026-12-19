@@ -178,8 +178,7 @@ impl App {
     }
 
     pub(in super::super) fn toggle_published_filter(&mut self) {
-        self.filter.published = !self.filter.published;
-        self.refresh_visible();
+        self.flip_published_filter();
         self.set_status(
             if self.filter.published {
                 "showing published snippets only"

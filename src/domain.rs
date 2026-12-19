@@ -174,6 +174,70 @@ fn default_true() -> bool {
     true
 }
 
+/// When a subscribed fragment follows its upstream.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateRule {
+    /// Only an explicit pull contacts the upstream.
+    Manual,
+    /// Report that an update is available without writing it.
+    #[default]
+    Check,
+    /// Write upstream changes as soon as they are seen.
+    Apply,
+}
+
+/// Accepted [`UpdateRule`] names, for error messages.
+pub const UPDATE_RULE_VALUES: &str = "manual, check, or apply";
+
+impl UpdateRule {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Check => "check",
+            Self::Apply => "apply",
+        }
+    }
+}
+
+impl std::str::FromStr for UpdateRule {
+    type Err = ();
+
+    fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
+        match value {
+            "manual" => Ok(Self::Manual),
+            "check" => Ok(Self::Check),
+            "apply" => Ok(Self::Apply),
+            _ => Err(()),
+        }
+    }
+}
+
+/// Marks a fragment whose content follows a remote text file.
+///
+/// Missing strings load as empty, and `update` stays a string, so a damaged or
+/// newer record never hides the snippet; writers and doctor validate it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SubscriptionRecord {
+    #[serde(default)]
+    pub url: String,
+    /// BLAKE3 of the exact fragment bytes last written from upstream.
+    #[serde(default)]
+    pub digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update: Option<String>,
+    #[serde(flatten)]
+    pub extra: toml::Table,
+}
+
+impl SubscriptionRecord {
+    /// This record's own rule. `None` means it follows the configuration, which
+    /// is also how an unrecognized value reads.
+    pub fn rule(&self) -> Option<UpdateRule> {
+        self.update.as_deref().and_then(|value| value.parse().ok())
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FragmentManifest {
     pub id: Uuid,
@@ -184,6 +248,8 @@ pub struct FragmentManifest {
     pub note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_language: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subscription: Option<SubscriptionRecord>,
     #[serde(flatten)]
     pub extra: toml::Table,
 }
@@ -207,6 +273,17 @@ pub struct SnippetManifest {
     pub fragments: Vec<FragmentManifest>,
     #[serde(flatten)]
     pub extra: toml::Table,
+}
+
+impl SnippetManifest {
+    /// The subscribed fragment's zero-based index and its record. Valid
+    /// snippets have at most one; the first wins otherwise.
+    pub fn subscribed_fragment(&self) -> Option<(usize, &SubscriptionRecord)> {
+        self.fragments
+            .iter()
+            .enumerate()
+            .find_map(|(index, fragment)| Some((index, fragment.subscription.as_ref()?)))
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -408,6 +485,8 @@ pub struct SnippetMeta {
     pub fingerprint: Fingerprint,
     pub fragments: usize,
     pub content_bytes: usize,
+    /// A fragment's content follows a remote file.
+    pub subscribed: bool,
     pub package_path: PathBuf,
 }
 
@@ -448,6 +527,7 @@ impl MetadataCatalog {
             .map(|snippet| {
                 let content_bytes = snippet.content_bytes();
                 let fragments = snippet.loaded_fragments.len();
+                let subscribed = snippet.subscribed_fragment().is_some();
                 SnippetMeta {
                     id: snippet.manifest.id,
                     title: snippet.manifest.title,
@@ -460,6 +540,7 @@ impl MetadataCatalog {
                     fingerprint: snippet.fingerprint,
                     fragments,
                     content_bytes,
+                    subscribed,
                     package_path: snippet.package_path,
                 }
             })
@@ -654,6 +735,61 @@ pub struct BriefSearch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const LEGACY_MANIFEST: &str = r#"schema_version = 1
+id = "a5792745-36aa-36ea-9966-f301ff14f3f0"
+title = "Skill"
+tags = []
+pinned = false
+locked = false
+created_at = "2026-03-15T10:20:00Z"
+
+[[fragments]]
+id = "f22e0f61-ef44-4021-9380-5ec4842b80b5"
+title = "One"
+language = "text"
+file = "fragments/001-One.txt"
+
+[[fragments]]
+id = "f22e0f61-ef44-4021-9380-5ec4842b80b6"
+title = "Two"
+language = "text"
+file = "fragments/002-Two.txt"
+"#;
+
+    #[test]
+    fn manifests_without_a_subscription_serialize_byte_for_byte_as_before() {
+        let manifest: SnippetManifest = toml::from_str(LEGACY_MANIFEST).unwrap();
+        assert!(manifest.subscribed_fragment().is_none());
+        assert_eq!(toml::to_string_pretty(&manifest).unwrap(), LEGACY_MANIFEST);
+    }
+
+    #[test]
+    fn subscription_records_round_trip_and_tolerate_unknown_values() {
+        let text = format!(
+            "{LEGACY_MANIFEST}\n[fragments.subscription]\nurl = \"https://example.com/a\"\n\
+             digest = \"00\"\nupdate = \"hourly\"\nfuture = \"kept\"\n"
+        );
+        let mut manifest: SnippetManifest = toml::from_str(&text).unwrap();
+        assert_eq!(toml::to_string_pretty(&manifest).unwrap(), text);
+        let (index, record) = manifest.subscribed_fragment().unwrap();
+        assert_eq!((index, record.url.as_str()), (1, "https://example.com/a"));
+        assert_eq!(record.rule(), None);
+        assert_eq!(record.extra["future"].as_str(), Some("kept"));
+
+        let record = manifest.fragments[1].subscription.as_mut().unwrap();
+        for rule in [UpdateRule::Manual, UpdateRule::Check, UpdateRule::Apply] {
+            record.update = Some(rule.label().to_owned());
+            assert_eq!(record.rule(), Some(rule));
+        }
+        record.update = None;
+        assert_eq!(record.rule(), None);
+        assert_eq!(UpdateRule::default(), UpdateRule::Check);
+
+        let incomplete = format!("{LEGACY_MANIFEST}\n[fragments.subscription]\n");
+        let manifest: SnippetManifest = toml::from_str(&incomplete).unwrap();
+        assert!(manifest.subscribed_fragment().is_some());
+    }
 
     #[test]
     fn folder_filter_includes_descendants_but_not_partial_components() {

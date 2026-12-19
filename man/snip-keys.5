@@ -23,9 +23,9 @@ inherit\-defaults = true
 .PP
 Mentioned actions lose their previous bindings before replacements are inserted, allowing two keys to be swapped. Duplicate claims in one mode are rejected together. ctrl\-c is reserved. Unknown modes, action slugs, and chord names are errors, and so is a [search] table, because search mode is not configurable.
 .SH "MODES"
-Normal pane stacks include global and the focused pane mode. Exclusive fragment\-grab, trash, help, git, gist, and search modes take over input but inherit a small allowlist from global. When several modes are active, the narrower mode wins.
+Normal pane stacks include global and the focused pane mode. Exclusive fragment\-grab, trash, help, git, gist, subscribe, and search modes take over input but inherit a small allowlist from global. When several modes are active, the narrower mode wins.
 .PP
-Configurable modes are global, sidebar, list, preview, fragment, fragment\-grab, trash, help, git, and gist. Search text editing, digits, ctrl\-c, and mouse gestures are fixed rather than rebindable.
+Configurable modes are global, sidebar, list, preview, fragment, fragment\-grab, trash, help, git, gist, and subscribe. Search text editing, digits, ctrl\-c, and mouse gestures are fixed rather than rebindable.
 .SH "DEFAULT BINDINGS"
 .SS "global"
 Part of normal pane stacks; exclusive modes inherit only commands in their allowlist.
@@ -99,6 +99,9 @@ library.rescan: Rescan the snippet library
 \fBTab\fR
 pane.next: Focus the next pane
 .TP
+\fBCtrl\-f\fR
+subscribe.toggle\-panel: Open or close the Subscribe panel
+.TP
 \fBCtrl\-g\fR
 git.toggle\-console: Open or close the Git console
 .TP
@@ -160,6 +163,9 @@ fixed input: Select an item or fragment
 .SS "list"
 Live while the snippet list has focus.
 .TP
+\fBD\fR
+subscribe.diff: Compare the selected subscription with upstream
+.TP
 \fBE\fR
 snippet.edit\-note: Edit the selected fragment note
 .TP
@@ -174,6 +180,9 @@ snippet.toggle\-pin: Pin or unpin the selected snippet
 .TP
 \fBR\fR
 snippet.edit\-readme: Edit the selected snippet README
+.TP
+\fBc\fR
+subscribe.check: Ask upstream about the selected subscription without updating it
 .TP
 \fBd\fR
 snippet.move\-to\-trash: Move the selected snippet to trash
@@ -199,11 +208,17 @@ snippet.move: Move the selected snippet to another folder
 \fBn\fR
 snippet.new: Create a snippet
 .TP
+\fBo\fR
+subscribe.open\-browser: Open the source of the selected subscription in a browser
+.TP
 \fBr\fR
 snippet.rename: Rename the selected snippet
 .TP
 \fBt\fR
 snippet.edit\-tags: Edit the selected snippet tags
+.TP
+\fBu\fR
+subscribe.update: Update the selected subscription now, whatever its rule
 .TP
 \fBv\fR
 snippet.open\-gui: Open the selected fragment in the configured GUI editor
@@ -240,6 +255,9 @@ preview.collapse\-fragments: Collapse the fragment list
 \fB=\fR
 preview.expand\-fragments: Expand the fragment list
 .TP
+\fBD\fR
+subscribe.diff: Compare the selected subscription with upstream
+.TP
 \fBE\fR
 snippet.edit\-note: Edit the selected fragment note
 .TP
@@ -254,6 +272,9 @@ snippet.toggle\-pin: Pin or unpin the selected snippet
 .TP
 \fBR\fR
 snippet.edit\-readme: Edit the selected snippet README
+.TP
+\fBc\fR
+subscribe.check: Ask upstream about the selected subscription without updating it
 .TP
 \fBd\fR
 snippet.move\-to\-trash: Move the selected snippet to trash
@@ -279,11 +300,17 @@ snippet.move: Move the selected snippet to another folder
 \fBn\fR
 snippet.new: Create a snippet
 .TP
+\fBo\fR
+subscribe.open\-browser: Open the source of the selected subscription in a browser
+.TP
 \fBr\fR
 snippet.rename: Rename the selected snippet
 .TP
 \fBt\fR
 snippet.edit\-tags: Edit the selected snippet tags
+.TP
+\fBu\fR
+subscribe.update: Update the selected subscription now, whatever its rule
 .TP
 \fBv\fR
 snippet.open\-gui: Open the selected fragment in the configured GUI editor
@@ -368,6 +395,9 @@ git.toggle\-console: Open or close the Git console
 .TP
 \fBCtrl\-s\fR
 gist.toggle\-panel: Open or close the Gist panel
+.TP
+\fBCtrl\-f\fR
+subscribe.toggle\-panel: Open or close the Subscribe panel
 .SS "trash"
 Live while the trash pane has focus. Takes over the keyboard.
 .TP
@@ -411,6 +441,9 @@ git.toggle\-console: Open or close the Git console
 .TP
 \fBCtrl\-s\fR
 gist.toggle\-panel: Open or close the Gist panel
+.TP
+\fBCtrl\-f\fR
+subscribe.toggle\-panel: Open or close the Subscribe panel
 .TP
 \fB: / Ctrl\-p\fR
 palette.open: Open the command palette
@@ -457,6 +490,9 @@ git.toggle\-console: Open or close the Git console
 .TP
 \fBCtrl\-s\fR
 gist.toggle\-panel: Open or close the Gist panel
+.TP
+\fBCtrl\-f\fR
+subscribe.toggle\-panel: Open or close the Subscribe panel
 .TP
 \fB: / Ctrl\-p\fR
 palette.open: Open the command palette
@@ -513,6 +549,9 @@ git.toggle\-console: Open or close the Git console
 \fBCtrl\-s\fR
 gist.toggle\-panel: Open or close the Gist panel
 .TP
+\fBCtrl\-f\fR
+subscribe.toggle\-panel: Open or close the Subscribe panel
+.TP
 \fB: / Ctrl\-p\fR
 palette.open: Open the command palette
 .SS "gist"
@@ -556,6 +595,88 @@ git.toggle\-console: Open or close the Git console
 \fBCtrl\-s\fR
 gist.toggle\-panel: Open or close the Gist panel
 .TP
+\fBCtrl\-f\fR
+subscribe.toggle\-panel: Open or close the Subscribe panel
+.TP
+\fB: / Ctrl\-p\fR
+palette.open: Open the command palette
+.SS "subscribe"
+Live while the Subscribe panel is open. Takes over the keyboard.
+.TP
+\fBC\fR
+subscribe.check\-all: Ask upstream about every subscription without updating any
+.TP
+\fBD\fR
+subscribe.diff: Compare the selected subscription with upstream
+.TP
+\fBG / End\fR
+nav.last: Move to the last item
+.TP
+\fBU\fR
+subscribe.update\-all: Update every subscription now, whatever its rule
+.TP
+\fBa\fR
+subscribe.attach: Make the selected snippet follow a remote text file
+.TP
+\fBc\fR
+subscribe.check: Ask upstream about the selected subscription without updating it
+.TP
+\fBd\fR
+subscribe.detach: Stop following upstream and make the content editable
+.TP
+\fBg / Home\fR
+nav.first: Move to the first item
+.TP
+\fBi\fR
+subscribe.cycle\-startup\-rule: Switch what happens on start for subscriptions without a rule
+.TP
+\fBj / Down\fR
+nav.down: Move to the next item
+.TP
+\fBk / Up\fR
+nav.up: Move to the previous item
+.TP
+\fBm\fR
+subscribe.cycle\-rule: Switch the selected subscription to the next update rule
+.TP
+\fBn\fR
+subscribe.new: Create a snippet that follows a remote text file
+.TP
+\fBo\fR
+subscribe.open\-browser: Open the source of the selected subscription in a browser
+.TP
+\fBu\fR
+subscribe.update: Update the selected subscription now, whatever its rule
+.TP
+\fBy\fR
+subscribe.copy\-url: Copy the source URL of the selected subscription
+.TP
+\fBEnter\fR
+subscribe.apply\-diff: Write the upstream version shown in the open diff
+.TP
+\fBEsc\fR
+ui.dismiss: Close the active panel or clear the active filter
+.TP
+\fBCtrl\-d\fR
+nav.page\-down: Move down by half a page
+.TP
+\fBCtrl\-u\fR
+nav.page\-up: Move up by half a page
+.TP
+\fBCtrl\-c\fR
+app.quit: Force quit before the active mode handles input
+.PP
+Inherited from global:
+.TP
+\fBCtrl\-g\fR
+git.toggle\-console: Open or close the Git console
+.TP
+\fBCtrl\-s\fR
+gist.toggle\-panel: Open or close the Gist panel
+.TP
+\fBCtrl\-f\fR
+subscribe.toggle\-panel: Open or close the Subscribe panel
+.TP
 \fB: / Ctrl\-p\fR
 palette.open: Open the command palette
 .SS "search"
@@ -583,6 +704,9 @@ git.toggle\-console: Open or close the Git console
 .TP
 \fBCtrl\-s\fR
 gist.toggle\-panel: Open or close the Gist panel
+.TP
+\fBCtrl\-f\fR
+subscribe.toggle\-panel: Open or close the Subscribe panel
 .SS "mouse"
 .TP
 \fBwheel\fR
