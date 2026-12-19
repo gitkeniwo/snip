@@ -29,6 +29,7 @@ use super::super::state::{
 use super::super::theme::{Appearance, TuiTheme};
 use super::super::trash::TrashState;
 use super::types::{App, GistState, GitState, ThemePreviewState};
+use crate::subscribe::StateStore;
 
 impl App {
     /// Builds an app with no carried-over session state.
@@ -104,6 +105,10 @@ impl App {
         let catalog = Arc::new(library.scan()?);
         let index = MemoryIndex::new(Arc::clone(&catalog));
         let gist_badges = crate::tui::gist_panel::compute_all(&catalog.snippets);
+        let subscriptions = crate::tui::subscribe_panel::compute_all(
+            &StateStore::new(library.root()),
+            &catalog.snippets,
+        );
         let tui = config.tui.clone().unwrap_or_default();
         let theme_overrides = tui
             .extra
@@ -136,6 +141,8 @@ impl App {
             catalog,
             index,
             gist_badges,
+            subscriptions,
+            subscription_check_running: false,
             focus: Pane::Sidebar,
             sidebar: SidebarState::default(),
             filter: Filter::default(),
@@ -883,6 +890,10 @@ impl App {
         self.index = MemoryIndex::new(Arc::clone(&catalog));
         self.catalog = catalog;
         self.gist_badges = crate::tui::gist_panel::compute_all(&self.catalog.snippets);
+        self.subscriptions = crate::tui::subscribe_panel::compute_all(
+            &StateStore::new(self.library.root()),
+            &self.catalog.snippets,
+        );
         self.rebuild_sidebar();
         self.refresh_visible();
         if self.trash.open {
@@ -964,9 +975,53 @@ impl App {
                 self.gist_badges.remove(&updated_id);
             }
         }
+        self.refresh_subscription(updated_id);
         self.rebuild_sidebar();
         self.refresh_visible();
         self.refresh_git_async_or_sync();
+    }
+
+    /// Recomputes one snippet's subscription badge from the catalog and the
+    /// local check state. Call it after a background result for that snippet;
+    /// if the result rewrote the package, apply the new snippet instead, which
+    /// ends up here too. Leaves selection and scrolling alone.
+    pub(crate) fn refresh_subscription(&mut self, id: Uuid) {
+        let store = StateStore::new(self.library.root());
+        let badge = self
+            .catalog
+            .get(id)
+            .and_then(|snippet| crate::tui::subscribe_panel::compute(&store, snippet));
+        match badge {
+            Some(badge) => {
+                self.subscriptions.insert(id, badge);
+            }
+            None => {
+                self.subscriptions.remove(&id);
+            }
+        }
+    }
+
+    /// Whether the list draws a gist or subscription badge for this snippet.
+    pub(crate) fn has_row_badge(&self, id: Uuid) -> bool {
+        self.gist_badges.contains_key(&id) || self.subscriptions.contains_key(&id)
+    }
+
+    pub(crate) fn has_row_badges(&self) -> bool {
+        !self.gist_badges.is_empty() || !self.subscriptions.is_empty()
+    }
+
+    /// Published and subscribed exclude each other, so turning one filter on
+    /// turns the other off.
+    pub(super) fn flip_published_filter(&mut self) {
+        self.filter.published = !self.filter.published;
+        self.filter.subscribed &= !self.filter.published;
+        self.refresh_visible();
+    }
+
+    pub(super) fn flip_subscribed_filter(&mut self) {
+        self.filter.subscribed = !self.filter.subscribed;
+        self.filter.published &= !self.filter.subscribed;
+        self.refresh_visible();
     }
 
     pub(crate) fn apply_snippet_delete(&mut self, deleted_id: Uuid) {
@@ -980,6 +1035,7 @@ impl App {
             }
         });
         self.gist_badges.remove(&deleted_id);
+        self.subscriptions.remove(&deleted_id);
         self.rebuild_sidebar();
         self.refresh_visible();
         if self.trash.open {
@@ -998,7 +1054,7 @@ impl App {
 
     pub fn refresh_visible(&mut self) {
         self.search_matcher.sync(&self.search.query);
-        let has_any_badges = !self.gist_badges.is_empty();
+        let has_any_badges = self.has_row_badges();
         let mut summary = VisibleListSummary::default();
 
         let mut visible: Vec<VisibleRow> = if self.search.query.is_empty() {
@@ -1014,7 +1070,7 @@ impl App {
                 .into_iter()
                 .map(|snippet| {
                     summary.record(
-                        has_any_badges && self.gist_badges.contains_key(&snippet.id),
+                        has_any_badges && self.has_row_badge(snippet.id),
                         snippet_date_yymmdd_bytes(snippet).is_some(),
                         snippet.locked,
                         snippet.pinned,
@@ -1027,7 +1083,7 @@ impl App {
                 })
                 .collect()
         } else {
-            // The sidebar folder and published filters are applied via the
+            // The sidebar folder, published and subscribed filters are applied via the
             // predicate, so the query only carries the tag. Substring matching
             // cannot fail, hence the query is always constructible here.
             let query = SearchQuery::new(&self.search.query, false)
@@ -1040,7 +1096,7 @@ impl App {
                 .map(|(snippet_id, excerpt, score)| {
                     if let Some(snippet) = self.catalog.get(snippet_id) {
                         summary.record(
-                            has_any_badges && self.gist_badges.contains_key(&snippet_id),
+                            has_any_badges && self.has_row_badge(snippet_id),
                             snippet_date_yymmdd_bytes(snippet).is_some(),
                             snippet.locked,
                             snippet.pinned,
@@ -1100,6 +1156,9 @@ impl App {
 
     pub(super) fn matches_filter(&self, snippet: &Snippet) -> bool {
         if self.filter.published && crate::gist::find(snippet).is_none() {
+            return false;
+        }
+        if self.filter.subscribed && snippet.subscribed_fragment().is_none() {
             return false;
         }
         if self.filter.uncategorized {

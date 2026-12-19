@@ -19,6 +19,7 @@ pub mod selection;
 pub mod sidebar;
 pub mod snippet_list;
 pub mod state;
+pub mod subscribe_panel;
 pub mod theme;
 pub mod top_bar;
 pub mod trash;
@@ -245,7 +246,7 @@ fn execute_effect(
             }
             Err(error) => app.set_status(error.to_string(), StatusLevel::Error),
         },
-        Effect::OpenInGuiEditor { path } => {
+        Effect::OpenInGuiEditor { path, notice } => {
             let gui_editor = app.gui_editor_cmd.as_deref().unwrap_or("code");
             let editor_name = command::gui_editor_name(Some(gui_editor))
                 .unwrap_or_else(|| "GUI editor".to_owned());
@@ -268,7 +269,10 @@ fn execute_effect(
                         .file_name()
                         .and_then(|value| value.to_str())
                         .unwrap_or("file");
-                    app.set_status(format!("opened {name} in {editor_name}"), StatusLevel::Info);
+                    app.set_status(
+                        gui_opened_message(name, &editor_name, notice),
+                        StatusLevel::Info,
+                    );
                 }
                 Err(error) => {
                     app.set_status(
@@ -392,6 +396,13 @@ impl Drop for PanicHookGuard {
     }
 }
 
+fn gui_opened_message(name: &str, editor: &str, notice: Option<&str>) -> String {
+    match notice {
+        Some(notice) => format!("opened {name} in {editor}; {notice}"),
+        None => format!("opened {name} in {editor}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,5 +461,17 @@ mod tests {
         );
         assert!(!app.git.auto_commit_in_flight);
         assert_eq!(app.git.last_commit_error.as_deref(), Some("commit blocked"));
+    }
+
+    #[test]
+    fn gui_opened_status_keeps_the_subscription_notice() {
+        assert_eq!(
+            super::gui_opened_message("a.md", "Zed", None),
+            "opened a.md in Zed"
+        );
+        assert_eq!(
+            super::gui_opened_message("a.md", "Zed", Some("changes will count as local edits")),
+            "opened a.md in Zed; changes will count as local edits"
+        );
     }
 }

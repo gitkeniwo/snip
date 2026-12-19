@@ -13,6 +13,7 @@ pub fn rebuild(state: &mut SidebarState, catalog: &CatalogSnapshot, trash_count:
 
     let mut uncategorized_count = 0usize;
     let mut published_count = 0usize;
+    let mut subscribed_count = 0usize;
     let mut folder_counts: HashMap<&str, usize> = HashMap::new();
     let mut tag_counts: HashMap<String, usize> = HashMap::new();
     let mut seen_tags: Vec<String> = Vec::new();
@@ -28,6 +29,9 @@ pub fn rebuild(state: &mut SidebarState, catalog: &CatalogSnapshot, trash_count:
         }
         if crate::gist::find(snippet).is_some() {
             published_count += 1;
+        }
+        if snippet.subscribed_fragment().is_some() {
+            subscribed_count += 1;
         }
         match snippet.tags.as_slice() {
             [] => {}
@@ -60,7 +64,7 @@ pub fn rebuild(state: &mut SidebarState, catalog: &CatalogSnapshot, trash_count:
     // Three groups, in this order: the places a snippet can be (scopes), the
     // lenses you can lay over them (filters), then the folder and tag trees.
     let mut rows = Vec::with_capacity(
-        6 + usize::from(!catalog.folders.is_empty()) + catalog.folders.len() + catalog.tags.len(),
+        7 + usize::from(!catalog.folders.is_empty()) + catalog.folders.len() + catalog.tags.len(),
     );
     rows.extend([
         SidebarRow {
@@ -100,6 +104,14 @@ pub fn rebuild(state: &mut SidebarState, catalog: &CatalogSnapshot, trash_count:
             label: "Published".to_owned(),
             depth: 0,
             count: published_count,
+            has_children: false,
+            expanded: false,
+        },
+        SidebarRow {
+            item: SidebarItem::Subscribed,
+            label: "Subscribed".to_owned(),
+            depth: 0,
+            count: subscribed_count,
             has_children: false,
             expanded: false,
         },
@@ -188,6 +200,7 @@ fn row_key(row: &SidebarRow) -> String {
     match &row.item {
         SidebarItem::All => "all".to_owned(),
         SidebarItem::Published => "published".to_owned(),
+        SidebarItem::Subscribed => "subscribed".to_owned(),
         SidebarItem::Uncategorized => "uncategorized".to_owned(),
         SidebarItem::Folder(path) => format!("folder:{path}"),
         SidebarItem::Trash => "trash".to_owned(),

@@ -5,6 +5,7 @@ use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
+use time::OffsetDateTime;
 
 use crate::domain::{Fragment, Snippet};
 use crate::keys::{Keymap, Mode};
@@ -15,6 +16,7 @@ use super::super::icons;
 use super::super::key_labels;
 use super::super::selection::{SelectionKey, text_width};
 use super::super::state::Pane;
+use super::super::subscribe_panel::SubscriptionBadge;
 use super::super::theme::TuiTheme;
 use super::super::widgets;
 use super::{PreviewTarget, has_readme};
@@ -65,12 +67,13 @@ pub fn draw_preview_of(
     let has_tags = !snippet.tags.is_empty();
     let total_fragments = snippet.loaded_fragments.len();
     let expanded = app.fragments_expanded && total_fragments > 0;
+    let subscribed = app.subscriptions.contains_key(&snippet.id);
     let fragment_rows = if expanded {
         // Sized on rows, not fragments: a snippet at the cap must not lose its
         // README row silently.
         let rows = total_fragments + usize::from(has_readme(snippet));
         let wanted = 1 + rows.min(FRAGMENT_LIST_MAX_ROWS) as u16;
-        let fixed = 2 + u16::from(has_tags) + 1;
+        let fixed = 2 + u16::from(subscribed) + u16::from(has_tags) + 1;
         let budget = inner
             .height
             .saturating_sub(fixed)
@@ -80,32 +83,21 @@ pub fn draw_preview_of(
     } else {
         1
     };
-    let regions = if has_tags {
-        Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Length(1),
-            Constraint::Length(fragment_rows),
-            Constraint::Length(1),
-            Constraint::Length(1),
-            Constraint::Min(0),
-        ])
-        .split(inner)
-    } else {
-        Layout::vertical([
-            Constraint::Length(1),
-            Constraint::Length(1),
-            Constraint::Length(fragment_rows),
-            Constraint::Length(1),
-            Constraint::Min(0),
-        ])
-        .split(inner)
-    };
-    let title_area = regions[0];
-    let metadata_area = regions[1];
-    let fragment_area = regions[2];
-    let tags_area = has_tags.then_some(regions[3]);
-    let rule_area = if has_tags { regions[4] } else { regions[3] };
-    let raw_content_area = if has_tags { regions[5] } else { regions[4] };
+    let mut constraints = vec![Constraint::Length(1), Constraint::Length(1)];
+    constraints.extend(subscribed.then_some(Constraint::Length(1)));
+    constraints.push(Constraint::Length(fragment_rows));
+    constraints.extend(has_tags.then_some(Constraint::Length(1)));
+    constraints.extend([Constraint::Length(1), Constraint::Min(0)]);
+    let regions = Layout::vertical(constraints).split(inner);
+    let mut regions = regions.iter().copied();
+    let mut next = || regions.next().unwrap_or_default();
+    let title_area = next();
+    let metadata_area = next();
+    let source_area = subscribed.then(&mut next);
+    let fragment_area = next();
+    let tags_area = has_tags.then(&mut next);
+    let rule_area = next();
+    let raw_content_area = next();
     let content_area = if app.show_line_numbers {
         raw_content_area
     } else {
@@ -120,6 +112,7 @@ pub fn draw_preview_of(
         PreviewHeaderAreas {
             title: title_area,
             metadata: metadata_area,
+            source: source_area,
             fragment: fragment_area,
             tags: tags_area,
             rule: rule_area,
@@ -190,6 +183,8 @@ pub fn draw_preview_of(
 struct PreviewHeaderAreas {
     title: Rect,
     metadata: Rect,
+    /// Present only for a subscribed snippet.
+    source: Option<Rect>,
     fragment: Rect,
     tags: Option<Rect>,
     rule: Rect,
@@ -234,6 +229,11 @@ fn draw_preview_header(
         .map(|badge| crate::tui::gist_panel::glyph(badge, app.theme))
     {
         let [mark, status] = badge;
+        push_marker(mark, &mut markers);
+        markers.push(status);
+    }
+    if let Some(badge) = app.subscriptions.get(&snippet.id) {
+        let [mark, status] = crate::tui::subscribe_panel::glyph(badge.state, app.theme);
         push_marker(mark, &mut markers);
         markers.push(status);
     }
@@ -304,6 +304,10 @@ fn draw_preview_header(
         metadata.push(Span::styled(dates, Style::default().fg(app.theme.muted)));
     }
     frame.render_widget(Paragraph::new(Line::from(metadata)), metadata_area);
+    if let Some((area, badge)) = areas.source.zip(app.subscriptions.get(&snippet.id)) {
+        let now = OffsetDateTime::now_utc().unix_timestamp();
+        draw_source_line(frame, widgets::inset_left(area, 1), badge, now, app.theme);
+    }
 
     let total_fragments = snippet.loaded_fragments.len();
     app.layout.fragment_rows.clear();
@@ -327,6 +331,33 @@ fn draw_preview_header(
         frame.render_widget(Paragraph::new(Line::from(tags)), tags_area);
     }
     widgets::draw_rule(frame, rule_area, app.theme);
+}
+
+/// Where a subscribed snippet comes from, with the last check flush right. The
+/// time goes first when the pane is too narrow for both.
+fn draw_source_line(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    badge: &SubscriptionBadge,
+    now: i64,
+    theme: TuiTheme,
+) {
+    const PREFIX: &str = "source ";
+    let available = usize::from(area.width);
+    let checked = badge.checked_at.map_or_else(
+        || "not checked yet".to_owned(),
+        |at| format!("checked {}", crate::git::relative_time(at, now)),
+    );
+    let used = PREFIX.len() + usize::from(text_width(&badge.source));
+    let checked_width = usize::from(text_width(&checked));
+    let source = widgets::truncate_end(&badge.source, available.saturating_sub(PREFIX.len()));
+    let style = Style::default().fg(theme.muted);
+    let mut spans = vec![Span::styled(PREFIX, style), Span::styled(source, style)];
+    if used + 2 + checked_width <= available {
+        spans.push(Span::raw(" ".repeat(available - used - checked_width)));
+        spans.push(Span::styled(checked, style));
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
 }
 
 /// Explicit titles are kept verbatim; only filename fallbacks lose an index prefix.

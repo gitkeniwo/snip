@@ -64,6 +64,7 @@ impl Pane {
 pub enum SidebarItem {
     All,
     Published,
+    Subscribed,
     Uncategorized,
     Folder(String),
     Trash,
@@ -110,11 +111,16 @@ pub struct Filter {
     pub folder: Option<String>,
     pub tag: Option<String>,
     pub published: bool,
+    pub subscribed: bool,
 }
 
 impl Filter {
     pub fn is_empty(&self) -> bool {
-        !self.uncategorized && self.folder.is_none() && self.tag.is_none() && !self.published
+        !self.uncategorized
+            && self.folder.is_none()
+            && self.tag.is_none()
+            && !self.published
+            && !self.subscribed
     }
 }
 
@@ -126,6 +132,15 @@ mod tests {
     fn published_alone_keeps_the_filter_active() {
         let filter = Filter {
             published: true,
+            ..Filter::default()
+        };
+        assert!(!filter.is_empty());
+    }
+
+    #[test]
+    fn subscribed_alone_keeps_the_filter_active() {
+        let filter = Filter {
+            subscribed: true,
             ..Filter::default()
         };
         assert!(!filter.is_empty());

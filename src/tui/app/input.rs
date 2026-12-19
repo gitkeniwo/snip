@@ -2,6 +2,7 @@ pub(crate) mod gist;
 mod git;
 mod overlay;
 mod panes;
+mod subscribe;
 use ratatui::crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };

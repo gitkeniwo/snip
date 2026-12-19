@@ -404,6 +404,7 @@ effect!(gist_detach, app => app.open_gist_detach_modal());
 effect!(gist_delete, app => app.open_gist_delete_modal());
 effect!(gist_verify, app => app.verify_gist());
 effect!(library_toggle_published, app => app.toggle_published_filter());
+effect!(library_toggle_subscribed, app => app.toggle_subscribed_filter());
 effect!(trash_restore, app => app.restore_selected_trash());
 effect!(trash_purge, app => app.purge_selected_trash());
 
