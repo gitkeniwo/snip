@@ -3,11 +3,13 @@
 //!
 //! Nothing here reads or writes a library outside `.snip/cache/subscriptions`.
 
+pub mod diff;
 pub mod fetch;
 pub mod naming;
 pub mod source;
 pub mod state;
 
+pub use diff::{Diff, DiffLine, Hunk, LineKind, unified};
 pub use fetch::{Fetch, FetchFailure, Fetched, Fetcher, GistChoice, Transient, UpstreamProblem};
 pub use naming::{Names, suggest_names};
 pub use source::{FileSource, GistPage, Notice, Origin, ParsedSource, Target, parse};
