@@ -67,6 +67,7 @@ impl HelpGroup {
             Self::Mode(Mode::Trash) => "TRASH",
             Self::Mode(Mode::Git) => "GIT CONSOLE",
             Self::Mode(Mode::Gist) => "GIST PANEL",
+            Self::Mode(Mode::Subscribe) => "SUBSCRIBE PANEL",
             Self::Mode(Mode::Search) => "SEARCH",
             Self::Mode(Mode::Help) => "HELP",
             Self::Inherited => "INHERITED FROM GLOBAL",

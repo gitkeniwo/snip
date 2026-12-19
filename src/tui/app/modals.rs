@@ -2,6 +2,7 @@ mod actions;
 mod mutation;
 mod openers;
 mod pickers;
+mod subscribe;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -14,28 +15,31 @@ impl App {
         let mut submit = false;
         let mut cancel = false;
         let mut preview_selected = None;
+        let mut abandoned = false;
         if let Some(modal) = self.modal.as_mut() {
             match modal {
                 Modal::Input(input) => match key.code {
                     KeyCode::Enter => submit = true,
                     KeyCode::Esc => cancel = true,
-                    KeyCode::Left => input.cursor = input.cursor.saturating_sub(1),
-                    KeyCode::Right => {
-                        input.cursor = (input.cursor + 1).min(input.value.chars().count())
+                    _ => {
+                        if input.edit(key) {
+                            input.error = None;
+                        }
                     }
-                    KeyCode::Home => input.cursor = 0,
-                    KeyCode::End => input.cursor = input.value.chars().count(),
-                    KeyCode::Backspace => input.backspace(),
-                    KeyCode::Delete => input.delete(),
-                    KeyCode::Char(value)
-                        if !key
-                            .modifiers
-                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-                    {
-                        input.insert(value)
-                    }
-                    _ => {}
                 },
+                Modal::Url(url) => match key.code {
+                    KeyCode::Enter => submit = true,
+                    KeyCode::Esc => cancel = true,
+                    _ => {
+                        if url.input.edit(key) {
+                            url.changed();
+                            abandoned = true;
+                        }
+                    }
+                },
+                Modal::Picker(picker) if picker.busy.is_some() => {
+                    cancel = key.code == KeyCode::Esc;
+                }
                 Modal::Confirm(_) => match key.code {
                     KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => submit = true,
                     KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => cancel = true,
@@ -88,6 +92,9 @@ impl App {
                 }
             }
         }
+        if abandoned {
+            self.subscribe.abandon_request();
+        }
         if let Some(name) = preview_selected
             && let Err(error) = self.preview_theme(&name)
             && let Some(modal) = self.modal.as_mut()
@@ -103,6 +110,7 @@ impl App {
                 self.set_status(error.to_string(), StatusLevel::Error);
             }
             self.modal = None;
+            self.subscribe.abandon_request();
             if force_edit {
                 self.set_status("edited content discarded", StatusLevel::Info);
             }
@@ -115,12 +123,16 @@ impl App {
     }
 
     pub(super) fn submit_modal(&mut self) -> Vec<Effect> {
+        if self.submit_subscribe_prompt() {
+            return Vec::new();
+        }
         let Some(mut modal) = self.modal.take() else {
             return Vec::new();
         };
         let action = modal.action().clone();
         let value = match &modal {
             Modal::Input(input) => Some(input.value.clone()),
+            Modal::Url(url) => Some(url.input.value.clone()),
             Modal::Confirm(_) => None,
             Modal::Picker(picker) => picker.selected_value(),
         };

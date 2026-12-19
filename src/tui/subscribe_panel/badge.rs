@@ -7,7 +7,7 @@ use time::format_description::well_known::Rfc3339;
 use uuid::Uuid;
 
 use crate::domain::Snippet;
-use crate::subscribe::{StateStore, SubState, Target, evaluate, parse};
+use crate::subscribe::{Problem, StateStore, SubState, Target, evaluate, parse};
 
 use super::super::theme::TuiTheme;
 
@@ -20,6 +20,10 @@ pub struct SubscriptionBadge {
     pub source: String,
     /// Unix time of the last check that upstream answered.
     pub checked_at: Option<i64>,
+    /// What is wrong upstream.
+    pub problem: Option<String>,
+    /// Why the latest check learned nothing, such as being offline.
+    pub last_error: Option<String>,
 }
 
 /// The badge for a single snippet, or `None` when it has no subscription.
@@ -35,9 +39,18 @@ pub fn compute(store: &StateStore, snippet: &Snippet) -> Option<SubscriptionBadg
         state: evaluate(&record.digest, fragment.content.as_bytes(), cached.as_ref()),
         source,
         checked_at: cached
-            .and_then(|state| state.checked_at)
-            .and_then(|value| OffsetDateTime::parse(&value, &Rfc3339).ok())
+            .as_ref()
+            .and_then(|state| state.checked_at.as_deref())
+            .and_then(|value| OffsetDateTime::parse(value, &Rfc3339).ok())
             .map(OffsetDateTime::unix_timestamp),
+        problem: cached
+            .as_ref()
+            .and_then(|state| state.problem.as_ref())
+            .map(|problem| match problem {
+                Problem::Gone => "the file no longer exists at this URL".to_owned(),
+                Problem::Invalid(message) => message.clone(),
+            }),
+        last_error: cached.and_then(|state| state.last_error),
     })
 }
 

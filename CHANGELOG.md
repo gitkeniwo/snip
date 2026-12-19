@@ -18,10 +18,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `apply`; set with `rule` or the `subscribe.update` config key). Updates keep
   file paths, so symlinks to a subscribed file stay valid, and never replace
   local edits without `--force`.
+- **Subscriptions in the TUI.** `Ctrl-f` opens a panel with the state, source,
+  and rule of the selected snippet and of the whole library. It creates snippets
+  from a link, subscribes existing ones, shows an update as a diff before
+  applying it, and checks or pulls everything. Subscribed snippets have an `S`
+  badge and a `Subscribed` sidebar filter. When the TUI starts, it follows the
+  update rules in the background, like `snip subscribe sync`.
 - **`snip list --subscribed`**, and a `subscribed` field on full `list` rows.
 
 ### Changed
 
+- A change made outside the TUI no longer scrolls the preview back to the top.
 - `snip edit` refuses the content of a subscribed fragment before opening the
   editor.
 - `snip edit --unlock` no longer needs `--force` on a locked snippet. It must be

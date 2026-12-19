@@ -2,7 +2,7 @@ pub(crate) mod gist;
 mod git;
 mod overlay;
 mod panes;
-mod subscribe;
+pub(crate) mod subscribe;
 use ratatui::crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
@@ -81,10 +81,19 @@ impl App {
     }
 
     pub fn handle_mouse(&mut self, event: MouseEvent) -> Vec<Effect> {
+        if self.subscribe.open && self.modal.is_none() && !self.palette.open {
+            match event.kind {
+                MouseEventKind::ScrollUp => self.subscribe.scroll_by(-3),
+                MouseEventKind::ScrollDown => self.subscribe.scroll_by(3),
+                _ => {}
+            }
+            return Vec::new();
+        }
         if self.modal.is_some()
             || self.palette.open
             || self.git.open
             || self.gist.open
+            || self.subscribe.open
             || self.search.active
             || self.fragment_grab.is_some()
         {

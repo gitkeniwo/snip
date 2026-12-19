@@ -194,25 +194,9 @@ impl App {
                 if title.is_empty() {
                     return Err(SnipError::usage("snippet title cannot be empty"));
                 }
-                let preferred = self
-                    .filter
-                    .folder
-                    .as_deref()
-                    .or(self.default_folder.as_deref())
-                    .unwrap_or_default();
-                let mut picker = PickerModal::new(
-                    "Create in folder",
-                    self.folder_picker_items(),
-                    ModalAction::CreateFolder {
-                        title: title.to_owned(),
-                    },
-                );
-                picker.selected = picker
-                    .items()
-                    .iter()
-                    .position(|item| item.value == preferred)
-                    .unwrap_or(0);
-                self.modal = Some(Modal::Picker(picker));
+                self.open_create_folder_picker(ModalAction::CreateFolder {
+                    title: title.to_owned(),
+                });
                 return Ok((Vec::new(), String::new()));
             }
             ModalAction::CreateFolder { title } => {
@@ -375,6 +359,29 @@ impl App {
                 }
                 return Ok((Vec::new(), String::new()));
             }
+            ModalAction::SubscribeTitle { candidate } => {
+                let title = input()?;
+                if title.is_empty() {
+                    return Err(SnipError::usage("snippet title cannot be empty"));
+                }
+                self.open_create_folder_picker(ModalAction::SubscribeFolder {
+                    candidate,
+                    title: title.to_owned(),
+                });
+                return Ok((Vec::new(), String::new()));
+            }
+            ModalAction::SubscribeDetach { id } => {
+                let (updated, _) = crate::subscribe::ops::detach(&self.library, &id.to_string())?;
+                self.keeping_preview_scroll(|app| app.apply_snippet_update(updated));
+                return Ok((
+                    Vec::new(),
+                    "subscription detached; the content is editable".to_owned(),
+                ));
+            }
+            // These stay open while they work; see `submit_subscribe_prompt`.
+            ModalAction::SubscribeUrl { .. }
+            | ModalAction::SubscribeFile { .. }
+            | ModalAction::SubscribeFolder { .. } => return Ok((Vec::new(), String::new())),
         };
         self.rescan()?;
         Ok((Vec::new(), message))

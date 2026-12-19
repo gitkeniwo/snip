@@ -12,6 +12,7 @@ use super::super::selection::text_width;
 use super::super::theme::TuiTheme;
 use super::super::widgets;
 
+use super::super::panel_text::binding_label;
 pub(super) use super::super::panel_text::{key_value, section, title_line};
 
 pub(super) fn probe_failed_text(app: &App, message: &str, width: usize) -> Text<'static> {
@@ -573,21 +574,4 @@ fn action_line_with_spacing(
         ));
     }
     Line::from(spans)
-}
-
-fn binding_label(keymap: &Keymap, bindings: &[(Mode, CommandId)]) -> String {
-    let mut labels = Vec::new();
-    for (mode, command) in bindings {
-        for chord in keymap.chords_for(&[*mode], *command) {
-            let label = chord.display();
-            if !labels.contains(&label) {
-                labels.push(label);
-            }
-        }
-    }
-    if labels.is_empty() {
-        "—".to_owned()
-    } else {
-        labels.join(" / ")
-    }
 }

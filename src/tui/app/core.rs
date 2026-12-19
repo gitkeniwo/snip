@@ -28,6 +28,7 @@ use super::super::state::{
 };
 use super::super::theme::{Appearance, TuiTheme};
 use super::super::trash::TrashState;
+use super::subscribe::SubscribeState;
 use super::types::{App, GistState, GitState, ThemePreviewState};
 use crate::subscribe::StateStore;
 
@@ -137,6 +138,7 @@ impl App {
             config_path: crate::config::config_path()?,
             git,
             gist: GistState::default(),
+            subscribe: SubscribeState::new(config.subscribe_update()),
             library,
             catalog,
             index,
@@ -1043,6 +1045,19 @@ impl App {
             self.sync_trash_preview();
         }
         self.refresh_git_async_or_sync();
+    }
+
+    /// Runs a change that the user did not ask for at this moment, such as a
+    /// background update. If the same item is still shown afterwards, it stays
+    /// scrolled to where it was. The preview clamps the position when drawn.
+    pub(crate) fn keeping_preview_scroll<T>(&mut self, change: impl FnOnce(&mut Self) -> T) -> T {
+        let shown = (self.selected_id, self.preview_target);
+        let scroll = self.preview_scroll;
+        let result = change(self);
+        if (self.selected_id, self.preview_target) == shown {
+            self.preview_scroll = scroll;
+        }
+        result
     }
 
     pub(super) fn rescan_now(&mut self) {

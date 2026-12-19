@@ -173,19 +173,19 @@ the library and tracked by its Git history, so a clone works offline and every
 update is an ordinary diff. Everything else about the snippet — folder, tags,
 title, notes, search, sorting — behaves as usual.
 
-- [ ] Per-fragment `subscription` record in `snippet.toml` (URL, content digest,
+- [x] Per-fragment `subscription` record in `snippet.toml` (URL, content digest,
   optional update rule). Check times, ETags, and errors stay in `.snip/cache`.
-- [ ] One input, no type to choose: any `https://` text file, GitHub file links,
+- [x] One input, no type to choose: any `https://` text file, GitHub file links,
   and gists. Public files use `curl`; `gh` is needed only for private ones.
   UTF-8 text only, size-capped; HTML pages, `http://`, and credentials in URLs
   are refused. Links pinned to a revision are detected and explained.
-- [ ] `snip subscribe add | attach | detach | status | diff | pull | sync`, plus
+- [x] `snip subscribe add | attach | detach | status | diff | pull | sync`, plus
   `list --subscribed`. `pull` always updates; `sync` follows the update rules and
   is the one to call from an agent hook.
-- [ ] Update rules `manual`, `check` (default), and `apply`: one setting in
+- [x] Update rules `manual`, `check` (default), and `apply`: one setting in
   `config.toml`, overridable per subscription. A file edited locally is reported
   and never overwritten without `--force`.
-- [ ] TUI: an `S` badge, a `Subscribed` sidebar filter, an add flow that starts
+- [x] TUI: an `S` badge, a `Subscribed` sidebar filter, an add flow that starts
   from a pasted URL, and a `Ctrl-f` panel with rules, counts, check, diff, and
   pull. Every action is in the `:` palette and the help panel.
 

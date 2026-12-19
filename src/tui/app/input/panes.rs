@@ -7,6 +7,9 @@ use super::super::types::App;
 
 impl App {
     pub(in super::super) fn navigate_down(&mut self) {
+        if self.subscribe.open {
+            return self.subscribe.scroll_by(1);
+        }
         let fragment_count = self
             .selected_snippet()
             .map_or(0, |snippet| snippet.loaded_fragments.len());
@@ -30,6 +33,9 @@ impl App {
     }
 
     pub(in super::super) fn navigate_up(&mut self) {
+        if self.subscribe.open {
+            return self.subscribe.scroll_by(-1);
+        }
         if let Some(grab) = self.fragment_grab.as_mut() {
             grab.current = grab.current.saturating_sub(1);
         } else if self.show_help {
@@ -47,6 +53,9 @@ impl App {
     }
 
     pub(in super::super) fn navigate_first(&mut self) {
+        if self.subscribe.open {
+            return self.subscribe.scroll_to(0);
+        }
         if self.trash.open && self.focus == Pane::List {
             self.trash.selected = 0;
             self.sync_trash_preview();
@@ -60,6 +69,9 @@ impl App {
     }
 
     pub(in super::super) fn navigate_last(&mut self) {
+        if self.subscribe.open {
+            return self.subscribe.scroll_to(usize::MAX);
+        }
         if self.trash.open && self.focus == Pane::List {
             self.trash.selected = self.trash.entries.len().saturating_sub(1);
             self.sync_trash_preview();
@@ -73,6 +85,9 @@ impl App {
     }
 
     pub(in super::super) fn navigate_page_down(&mut self) {
+        if self.subscribe.open {
+            return self.subscribe.scroll_half_page(1);
+        }
         if self.show_help {
             self.help.move_half_page(1);
         } else if self.trash.open && self.focus == Pane::List {
@@ -88,6 +103,9 @@ impl App {
     }
 
     pub(in super::super) fn navigate_page_up(&mut self) {
+        if self.subscribe.open {
+            return self.subscribe.scroll_half_page(-1);
+        }
         if self.show_help {
             self.help.move_half_page(-1);
         } else if self.trash.open && self.focus == Pane::List {
