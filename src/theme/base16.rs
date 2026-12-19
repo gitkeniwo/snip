@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use crate::error::{Result, SnipError};
 
-use super::color::{contrast, relative_luminance};
+use super::color::{DISTINCT_FLOOR, contrast, distinctness, relative_luminance};
 use super::surface;
 use super::syntax;
 use super::{
@@ -171,6 +171,34 @@ fn unquote(value: &str) -> &str {
     value
 }
 
+/// Where the `subscribe` role looks, in order: cyan first, then the other
+/// hues, with the error red left out.
+const SUBSCRIBE_SLOTS: [&str; 5] = ["base0C", "base0B", "base09", "base0F", "base0A"];
+
+/// The first of [`SUBSCRIBE_SLOTS`] that stands apart from both accents, or
+/// the one that stands furthest apart when none does.
+fn subscribe_color(
+    scheme: &Scheme,
+    background: ThemeColor,
+    accents: [ThemeColor; 2],
+) -> Result<ThemeColor> {
+    let mut best: Option<(f64, ThemeColor)> = None;
+    for key in SUBSCRIBE_SLOTS {
+        let color = ensure_contrast(scheme.slot(key), background, 4.5)?;
+        let apart = accents
+            .iter()
+            .filter_map(|accent| distinctness(color, *accent))
+            .fold(f64::INFINITY, f64::min);
+        if apart >= DISTINCT_FLOOR {
+            return Ok(color);
+        }
+        if best.is_none_or(|(value, _)| apart > value) {
+            best = Some((apart, color));
+        }
+    }
+    Ok(best.expect("there are candidate slots").1)
+}
+
 /// Convert a scheme into a complete standalone theme.
 pub fn scheme_to_theme(
     scheme: &Scheme,
@@ -230,11 +258,14 @@ pub fn scheme_to_theme(
     let surfaces =
         surface::derive_bar_pill_surfaces(scheme.slot("base01"), background, appearance)?;
     let slot = |key| scheme.slot(key);
+    let accent_alt = ensure_contrast(slot("base0E"), background, 4.5)?;
+    let subscribe = subscribe_color(scheme, background, [accent, accent_alt])?;
     let ui = ThemeUi {
         background,
         foreground: slot("base05"),
         accent,
-        accent_alt: ensure_contrast(slot("base0E"), background, 4.5)?,
+        accent_alt,
+        subscribe,
         border: ensure_contrast(slot("base03"), background, 2.5)?,
         muted: ensure_contrast(slot("base04"), background, 4.5)?,
         selection_bg,

@@ -13,6 +13,8 @@ pub struct TuiTheme {
     pub foreground: Option<Color>,
     pub accent: Color,
     pub accent_alt: Color,
+    /// Marks everything that belongs to subscriptions.
+    pub subscribe: Color,
     pub border: Color,
     pub muted: Color,
     pub selection_bg: Color,
@@ -66,6 +68,7 @@ impl TuiTheme {
         }
         apply!(accent);
         apply!(accent_alt);
+        apply!(subscribe);
         apply!(border);
         apply!(muted);
         apply!(selection_bg);
@@ -166,6 +169,7 @@ impl From<&Theme> for TuiTheme {
             foreground: optional_color(ui.foreground),
             accent: color(ui.accent),
             accent_alt: color(ui.accent_alt),
+            subscribe: color(ui.subscribe),
             border: color(ui.border),
             muted: color(ui.muted),
             selection_bg: color(ui.selection_bg),
@@ -315,6 +319,28 @@ mod tests {
     }
 
     #[test]
+    fn subscribe_stands_apart_and_reads_as_text_in_every_built_in_theme() {
+        use crate::theme::color::{DISTINCT_FLOOR, contrast, distinctness};
+
+        for (name, _) in crate::theme::builtin::THEMES {
+            let theme = crate::theme::load(name).unwrap();
+            let ui = &theme.ui;
+            // A terminal canvas is unknown; these are what generation assumes.
+            let canvas = match (ui.background, theme.appearance) {
+                (ThemeColor::Terminal, Appearance::Dark) => ThemeColor::Rgb(13, 17, 23),
+                (ThemeColor::Terminal, Appearance::Light) => ThemeColor::Rgb(255, 255, 255),
+                (color, _) => color,
+            };
+            let readable = contrast(ui.subscribe, canvas).unwrap();
+            assert!(readable >= 4.5, "{name}: {readable:.2}");
+            for (role, other) in [("accent", ui.accent), ("accent_alt", ui.accent_alt)] {
+                let apart = distinctness(ui.subscribe, other).unwrap();
+                assert!(apart >= DISTINCT_FLOOR, "{name} {role}: {apart:.3}");
+            }
+        }
+    }
+
+    #[test]
     fn legible_on_clears_the_floor_for_every_built_in_theme() {
         for (name, _) in crate::theme::builtin::THEMES {
             let theme = TuiTheme::from(&crate::theme::load(name).unwrap());
@@ -325,10 +351,16 @@ mod tests {
                 ("selected row", theme.selection_bg, theme.selection_fg),
                 ("selected accent", theme.selection_bg, theme.accent),
                 ("selected accent_alt", theme.selection_bg, theme.accent_alt),
+                ("selected subscribe", theme.selection_bg, theme.subscribe),
                 ("selected muted", theme.selection_bg, theme.muted),
                 ("pill breadcrumb", theme.pill_secondary, theme.bar_fg),
                 ("pill action", theme.pill_secondary, theme.pill_primary),
                 ("pill trash action", theme.pill_secondary, theme.accent_alt),
+                (
+                    "pill subscribe action",
+                    theme.pill_secondary,
+                    theme.subscribe,
+                ),
                 ("pill muted", theme.pill_secondary, theme.muted),
                 ("pill rule", theme.pill_secondary, theme.rule),
                 ("pill tag", theme.pill_secondary, theme.tag),
@@ -336,6 +368,7 @@ mod tests {
                 ("pill warning", theme.pill_secondary, theme.warning),
                 ("pill error", theme.pill_secondary, theme.error),
                 ("trash primary", theme.accent_alt, theme.selection_fg),
+                ("subscribe primary", theme.subscribe, theme.selection_fg),
                 ("search primary", theme.warning, theme.selection_fg),
             ] {
                 let Some(_) = luminance(background) else {

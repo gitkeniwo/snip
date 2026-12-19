@@ -22,6 +22,7 @@ background = "#282828"
 foreground = "#d5c4a1"
 accent = "#83a598"
 accent_alt = "#d3869b"
+subscribe = "#8ec07c"
 border = "#665c54"
 muted = "#bdae93"
 selection_bg = "#504945"
@@ -60,6 +61,7 @@ canvas colour.
 | `foreground` | Default text on that surface |
 | `accent` | Focus, primary actions, and active elements |
 | `accent_alt` | Secondary highlighted metadata |
+| `subscribe` | Subscriptions: badges, source, panel, and their shortcuts. Optional; defaults to `accent_alt` |
 | `border` | Unfocused pane and popup borders |
 | `muted` | De-emphasized labels, counts, and hints |
 | `selection_bg` | Active selected-row background |
@@ -116,6 +118,7 @@ The generated built-ins map base16 slots to UI roles as follows:
 | `foreground`, `bar_fg` | `base05` |
 | `accent` | `base0D` |
 | `accent_alt` | `base0E` |
+| `subscribe` | `base0C`, or the next distinct slot (see below) |
 | `border` | `base03` |
 | `muted` | `base04` |
 | `selection_bg` | contrast-adjusted `base0D` mixed another 5% toward black or white |
@@ -128,6 +131,12 @@ The generated built-ins map base16 slots to UI roles as follows:
 | `success` | `base0B` |
 | `warning` | `base0A` |
 | `error` | `base08` |
+
+`subscribe` marks subscriptions, so it has to differ from `accent` and
+`accent_alt`. The first of `base0C`, `base0B`, `base09`, `base0F`, and `base0A`
+that does so after the contrast adjustment is used. Difference is the distance
+in Oklab with lightness at half weight, and the floor is 0.09. When none of
+them reaches it, the furthest one is used.
 
 Generated built-ins may transpose palette slots before applying this mapping
 when a Base16 port follows syntax roles instead of the palette's documented UI
@@ -189,6 +198,7 @@ listed contrast floor, blending toward black or white when needed:
 | `foreground` | `base05` | — |
 | `accent` | `base0D` | 4.5 vs `base00` |
 | `accent_alt` | `base0E` | 4.5 vs `base00` |
+| `subscribe` | `base0C`, or the next distinct slot | 4.5 vs `base00` |
 | `border` | `base03` | 2.5 vs `base00` |
 | `muted` | `base04` | 4.5 vs `base00` |
 | `selection_bg` | contrast-adjusted `base0D` mixed another 5% toward black or white | 4.5 vs `base00` |
