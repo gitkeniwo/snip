@@ -449,12 +449,11 @@ fn editing_subscribed_content_is_refused_before_the_editor() {
     let snippet = fixture.subscribed("Skill", "", &[], SubState::Current);
     let mut app = fixture.app();
     select(&mut app, snippet.id);
-    let selector = app.catalog.citation_prefix(snippet.id);
-    let refusal = format!("read-only subscription; detach: snip subscribe detach {selector}");
+    let refusal = "read-only: subscribed. Ctrl-f, then d to detach";
 
     let effects = app.run_command(CommandId::SnippetEditContent);
     assert!(effects.is_empty());
-    assert_eq!(status(&app), (refusal.as_str(), StatusLevel::Error));
+    assert_eq!(status(&app), (refusal, StatusLevel::Error));
 
     // A lock does not replace the advice: `--force` cannot edit this either.
     app.run_command(CommandId::SnippetToggleLock);

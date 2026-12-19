@@ -200,7 +200,8 @@ fn snippet_lines(app: &App, width: usize) -> Vec<Line<'static>> {
     lines.extend(action_lines(
         app,
         &[
-            (CommandId::SubscribePull, "pull"),
+            (CommandId::SubscribeUpdate, "update"),
+            (CommandId::SubscribeCheck, "check"),
             (CommandId::SubscribeDiff, "diff"),
             (CommandId::SubscribeCycleRule, "rule"),
             (CommandId::SubscribeOpenInBrowser, "open"),
@@ -218,8 +219,8 @@ fn library_lines(app: &App, width: usize) -> Vec<Line<'static>> {
     let mut lines = startup_rule_lines(app, width);
     if let Some(run) = &app.subscribe.run {
         let verb = match run.kind {
-            RunKind::Startup | RunKind::Check => "checking",
-            RunKind::PullAll | RunKind::PullOne => "pulling",
+            RunKind::Startup | RunKind::Check | RunKind::CheckOne => "checking",
+            RunKind::UpdateAll | RunKind::UpdateOne => "updating",
         };
         let progress = format!("{verb} {}/{}", run.done, run.total);
         lines.push(value_line(
@@ -246,7 +247,7 @@ fn library_lines(app: &App, width: usize) -> Vec<Line<'static>> {
         app,
         &[
             (CommandId::SubscribeCheckAll, "check all"),
-            (CommandId::SubscribePullAll, "pull all"),
+            (CommandId::SubscribeUpdateAll, "update all"),
             (CommandId::SubscribeNew, "new from url"),
             (CommandId::SubscribeAttach, "subscribe this snippet"),
         ],

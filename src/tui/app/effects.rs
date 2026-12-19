@@ -1,11 +1,14 @@
+use super::super::command::CommandId;
 use super::super::editor::{EditOutcome, EditRequest, EditTarget};
 use super::super::modal::{ConfirmModal, Modal, ModalAction};
+use super::super::panel_text::binding_label;
 use super::super::preview::PreviewTarget;
 use super::super::state::StatusLevel;
 use super::types::{App, Effect};
 use crate::clipboard::shell_quote_path;
 use crate::config::CopyPathStyle;
 use crate::external_editor::{EditorTargetKind, editor_dir_for_target, resolve_editor_cwd};
+use crate::keys::Mode;
 
 impl App {
     pub fn handle_editor_outcome(&mut self, outcome: EditOutcome) {
@@ -41,9 +44,16 @@ impl App {
         // Refused before the editor opens, so nothing typed can be lost. It
         // precedes the lock message, whose `--force` advice would not work here.
         if self.subscribed_content_selected() {
-            let selector = self.catalog.citation_prefix(snippet.id);
+            let panel = binding_label(
+                &self.keymap,
+                &[(Mode::Global, CommandId::SubscribeTogglePanel)],
+            );
+            let detach = binding_label(
+                &self.keymap,
+                &[(Mode::Subscribe, CommandId::SubscribeDetach)],
+            );
             self.set_status(
-                format!("read-only subscription; detach: snip subscribe detach {selector}"),
+                format!("read-only: subscribed. {panel}, then {detach} to detach"),
                 StatusLevel::Error,
             );
             return Vec::new();
@@ -245,7 +255,7 @@ impl App {
     }
 
     /// Whether the previewed fragment is the one that follows a remote file.
-    fn subscribed_content_selected(&self) -> bool {
+    pub(crate) fn subscribed_content_selected(&self) -> bool {
         self.selected_snippet()
             .zip(self.preview_target.fragment_index())
             .and_then(|(snippet, index)| snippet.loaded_fragments.get(index))

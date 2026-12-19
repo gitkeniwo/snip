@@ -838,7 +838,7 @@ pub enum SubscribeCommand {
     /// Show how upstream's version differs from the local content.
     Diff(SubscribeSelectorArgs),
     /// Update subscriptions now, whatever their update rules say.
-    Pull(SubscribePullArgs),
+    Pull(SubscribeUpdateArgs),
     /// Check every subscription and apply updates as its rule allows.
     Sync,
     /// Set what sync does with one subscription.
@@ -906,7 +906,7 @@ pub struct SubscribeStatusArgs {
 }
 
 #[derive(Args, Debug)]
-pub struct SubscribePullArgs {
+pub struct SubscribeUpdateArgs {
     /// Snippet title, folder/title, UUID prefix, or package path. Repeatable.
     #[arg(
         value_name = "SELECTOR",
