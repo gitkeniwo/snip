@@ -1,8 +1,9 @@
 use snip::render::{RenderMode, preview};
 use snip::search::{MemoryIndex, SearchIndex, SearchQuery};
 use snip::service::{
-    CreateOptions, EditOptions, FragmentAddOptions, add_fragment, create_snippet, delete_snippet,
-    doctor, edit_snippet, restore_snippet, trash_entries,
+    CreateOptions, EditOptions, FragmentAddOptions, FragmentEditOptions, add_fragment,
+    create_snippet, delete_snippet, doctor, edit_fragment, edit_snippet, move_folder, rename_tag,
+    reorder_fragment, restore_snippet, trash_entries,
 };
 use snip::{
     AppConfig, EditorCwdSetting, ErrorKind, Fingerprint, Library, OutputSetting, SortMode,
@@ -1078,4 +1079,176 @@ fn titles_containing_a_hash_keep_resolving_as_titles() {
     let (found, cited) = library.resolve_citation(&catalog, "deadbeef#2").unwrap();
     assert_eq!(found.id, snippet.id);
     assert_eq!(cited, None);
+}
+
+/// Two fragments, the first one subscribed, with a digest matching its content.
+fn create_subscribed(library: &Library, locked: bool) -> snip::Snippet {
+    let snippet = create_example(library, locked);
+    let (snippet, _) = add_fragment(
+        library,
+        &snippet.id.to_string(),
+        &FragmentAddOptions {
+            title: "Local".to_owned(),
+            language: "text".to_owned(),
+            content: "local\n".to_owned(),
+            force: true,
+            ..FragmentAddOptions::default()
+        },
+    )
+    .unwrap();
+    let path = snippet.package_path.join("snippet.toml");
+    let mut manifest = snippet.manifest.clone();
+    manifest.fragments[0].subscription = Some(snip::SubscriptionRecord {
+        url: "https://example.com/upstream.txt".to_owned(),
+        digest: blake3::hash(snippet.loaded_fragments[0].content.as_bytes())
+            .to_hex()
+            .to_string(),
+        update: Some("apply".to_owned()),
+        extra: toml::from_str("future = \"kept\"").unwrap(),
+    });
+    fs::write(&path, toml::to_string_pretty(&manifest).unwrap()).unwrap();
+    library.load_snippet(&snippet.package_path).unwrap()
+}
+
+#[test]
+fn subscribed_content_is_read_only_even_with_force() {
+    let (_temporary, library) = library();
+    for locked in [false, true] {
+        let snippet = create_subscribed(&library, locked);
+        let id = snippet.id.to_string();
+        for selector in [None, Some("1".to_owned())] {
+            for force in [false, true] {
+                let error = edit_snippet(
+                    &library,
+                    &id,
+                    &EditOptions {
+                        title: Some("Not applied".to_owned()),
+                        fragment_selector: selector.clone(),
+                        content: Some("changed\n".to_owned()),
+                        force,
+                        ..EditOptions::default()
+                    },
+                )
+                .unwrap_err();
+                assert_eq!(error.kind, ErrorKind::Conflict);
+                assert!(error.message.contains("read-only"), "{}", error.message);
+                assert!(
+                    error
+                        .hint
+                        .unwrap()
+                        .contains("snip subscribe detach <selector>")
+                );
+            }
+        }
+        let error = edit_fragment(
+            &library,
+            &id,
+            "1",
+            &FragmentEditOptions {
+                content: Some("changed\n".to_owned()),
+                force: true,
+                ..FragmentEditOptions::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.kind, ErrorKind::Conflict);
+        let unchanged = library.load_snippet(&snippet.package_path).unwrap();
+        assert_eq!(unchanged.fingerprint, snippet.fingerprint);
+
+        // The other fragment of the same snippet is an ordinary one.
+        let (edited, _) = edit_snippet(
+            &library,
+            &id,
+            &EditOptions {
+                fragment_selector: Some("2".to_owned()),
+                content: Some("changed\n".to_owned()),
+                force: locked,
+                ..EditOptions::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(edited.loaded_fragments[1].content, "changed\n");
+    }
+}
+
+#[test]
+fn subscription_survives_metadata_edits_moves_reorder_and_trash() {
+    let (_temporary, library) = library();
+    let snippet = create_subscribed(&library, false);
+    let id = snippet.id.to_string();
+    let record = snippet.subscribed_fragment().unwrap().1.clone();
+    let content = snippet.loaded_fragments[0].content.clone();
+
+    // Everything but the content, through the package-replacement path.
+    let (edited, _) = edit_snippet(
+        &library,
+        &id,
+        &EditOptions {
+            title: Some("Renamed".to_owned()),
+            folder: Some("Skills/Review".to_owned()),
+            tags: Some(vec!["alpha".to_owned()]),
+            fragment_title: Some("Upstream".to_owned()),
+            language: Some("markdown".to_owned()),
+            note: Some(Some("a note\n".to_owned())),
+            readme: Some(Some("# Readme\n".to_owned())),
+            ..EditOptions::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(edited.folder, "Skills/Review");
+    assert_eq!(edited.loaded_fragments[0].language, "markdown");
+
+    // Manifest-only path, then releasing the lock.
+    for options in [
+        EditOptions {
+            pinned: Some(true),
+            locked: Some(true),
+            ..EditOptions::default()
+        },
+        EditOptions {
+            locked: Some(false),
+            ..EditOptions::default()
+        },
+    ] {
+        edit_snippet(&library, &id, &options).unwrap();
+    }
+    rename_tag(&library, "alpha", "beta").unwrap();
+    move_folder(&library, "Skills/Review", "Moved").unwrap();
+    reorder_fragment(&library, &id, "1", 2, None, false).unwrap();
+
+    let entry = delete_snippet(&library, &id, None, false).unwrap();
+    let restored = restore_snippet(&library, &entry.entry_id, None).unwrap();
+    assert!(restored.pinned);
+    assert_eq!(restored.tags, ["beta"]);
+    assert_eq!(restored.subscribed_fragment(), Some((1, &record)));
+    assert_eq!(restored.loaded_fragments[1].content, content);
+    assert!(doctor(&library, false).ok);
+}
+
+#[test]
+fn invalid_subscriptions_stay_readable_block_writes_and_reach_doctor() {
+    let (_temporary, library) = library();
+    let snippet = create_subscribed(&library, false);
+    let path = snippet.package_path.join("snippet.toml");
+    let text = fs::read_to_string(&path)
+        .unwrap()
+        .replace("update = \"apply\"", "update = \"hourly\"");
+    fs::write(&path, &text).unwrap();
+
+    let read = library.scan().unwrap().snippets.remove(0);
+    assert_eq!(read.subscribed_fragment().unwrap().1.rule(), None);
+    let error = edit_snippet(
+        &library,
+        &read.id.to_string(),
+        &EditOptions {
+            pinned: Some(true),
+            ..EditOptions::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Validation);
+    assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    let report = doctor(&library, false);
+    assert!(!report.ok);
+    assert!(report.errors.iter().any(|error| error.contains("hourly")));
 }
