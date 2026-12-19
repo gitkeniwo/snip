@@ -1,5 +1,6 @@
 pub mod app;
 pub mod bottom_bar;
+mod browser;
 pub mod command;
 pub mod editor;
 pub mod event;
@@ -78,6 +79,7 @@ pub fn run(library: Library, config: &AppConfig) -> Result<()> {
     let (sender, receiver) = mpsc::channel();
     app.set_git_sender(sender.clone());
     app.set_gist_sender(sender.clone());
+    app.set_subscribe_sender(sender.clone());
     app.spawn_git_probe();
     let _watcher = event::start_watcher(app.library.root(), sender)?;
 
@@ -157,7 +159,8 @@ pub fn run(library: Library, config: &AppConfig) -> Result<()> {
             }
         }
         if dirty {
-            if let Err(error) = app.rescan() {
+            // This includes the files that a background update just wrote.
+            if let Err(error) = app.keeping_preview_scroll(App::rescan) {
                 app.set_status(error.to_string(), StatusLevel::Error);
             }
             needs_redraw = true;
@@ -175,6 +178,9 @@ pub fn run(library: Library, config: &AppConfig) -> Result<()> {
         }
         app.tick_git();
         app.tick_auto_backup();
+        if app.tick_startup_sync() {
+            needs_redraw = true;
+        }
         if !effects.is_empty() {
             for effect in effects {
                 execute_effect(effect, &mut app, &mut terminal, &mut guard)?;
@@ -182,6 +188,8 @@ pub fn run(library: Library, config: &AppConfig) -> Result<()> {
             needs_redraw = true;
         }
     }
+    // Some ways to quit do not pass through `request_quit` again.
+    app.finish_subscription_run();
     let _ = app.session_state().save();
     Ok(())
 }
@@ -204,6 +212,7 @@ fn handle_app_event(app: &mut App, event: event::AppEvent, dirty: &mut bool) {
         } => app.handle_git_auto_committed(outcome, status, elapsed),
         event::AppEvent::GitFinished(result) => app.handle_git_task(result),
         event::AppEvent::GistFinished(result) => app.handle_gist_task(result),
+        event::AppEvent::Subscribe(event) => app.handle_subscribe_event(event),
     }
 }
 
@@ -282,6 +291,10 @@ fn execute_effect(
                 }
             }
         }
+        Effect::OpenUrl(url) => match browser::open(&url) {
+            Ok(()) => app.set_status("opened in the browser", StatusLevel::Info),
+            Err(error) => app.set_status(error.to_string(), StatusLevel::Error),
+        },
         Effect::RunGit(action) => {
             // Only Init uses interactive mode (needs terminal for first-time
             // setup). All other actions are spawned as background tasks.

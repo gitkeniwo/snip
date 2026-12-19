@@ -972,6 +972,136 @@ static COMMANDS: &[Command] = &[
         gist_verify
     ),
     command!(
+        SubscribeTogglePanel,
+        "subscribe.toggle-panel",
+        "Subscribe",
+        "Toggle Panel",
+        "Open or close the Subscribe panel",
+        &["subscription", "url"],
+        enabled,
+        subscribe_toggle_panel
+    ),
+    command!(
+        SubscribeNew,
+        "subscribe.new",
+        "Subscribe",
+        "New from URL…",
+        "Create a snippet that follows a remote text file",
+        &["add", "url", "github"],
+        can_add_subscription,
+        subscribe_new
+    ),
+    command!(
+        SubscribeAttach,
+        "subscribe.attach",
+        "Subscribe",
+        "Subscribe This Snippet…",
+        "Make the selected snippet follow a remote text file",
+        &["link", "url"],
+        can_attach_subscription,
+        subscribe_attach
+    ),
+    command!(
+        SubscribePull,
+        "subscribe.pull",
+        "Subscribe",
+        "Pull Update",
+        "Update the selected subscription now, whatever its rule",
+        &["update", "refresh"],
+        can_pull_subscription,
+        subscribe_pull
+    ),
+    command!(
+        SubscribeDiff,
+        "subscribe.diff",
+        "Subscribe",
+        "Show Diff",
+        "Compare the selected subscription with upstream",
+        &["compare", "review"],
+        can_change_subscription,
+        subscribe_diff
+    ),
+    command!(
+        SubscribeApplyDiff,
+        "subscribe.apply-diff",
+        "Subscribe",
+        "Apply Diff",
+        "Write the upstream version shown in the open diff",
+        &["accept", "confirm"],
+        can_apply_diff,
+        subscribe_apply_diff
+    ),
+    command!(
+        SubscribeCycleRule,
+        "subscribe.cycle-rule",
+        "Subscribe",
+        "Cycle Update Rule",
+        "Switch the selected subscription to the next update rule",
+        &["manual", "check", "apply", "inherit"],
+        can_change_subscription,
+        subscribe_cycle_rule
+    ),
+    command!(
+        SubscribeOpenInBrowser,
+        "subscribe.open-browser",
+        "Subscribe",
+        "Open in Browser",
+        "Open the source of the selected subscription in a browser",
+        &["url", "web"],
+        has_subscription,
+        subscribe_open_browser
+    ),
+    command!(
+        SubscribeCopyUrl,
+        "subscribe.copy-url",
+        "Subscribe",
+        "Copy URL",
+        "Copy the source URL of the selected subscription",
+        &["link", "url"],
+        has_subscription,
+        subscribe_copy_url
+    ),
+    command!(
+        SubscribeDetach,
+        "subscribe.detach",
+        "Subscribe",
+        "Detach…",
+        "Stop following upstream and make the content editable",
+        &["unsubscribe", "unlink"],
+        can_change_subscription,
+        subscribe_detach
+    ),
+    command!(
+        SubscribeCycleStartupRule,
+        "subscribe.cycle-startup-rule",
+        "Subscribe",
+        "Cycle Startup Rule",
+        "Switch what happens on start for subscriptions without a rule",
+        &["manual", "check", "apply", "config"],
+        no_subscription_diff,
+        subscribe_cycle_startup_rule
+    ),
+    command!(
+        SubscribeCheckAll,
+        "subscribe.check-all",
+        "Subscribe",
+        "Check All",
+        "Ask upstream about every subscription without updating any",
+        &["refresh"],
+        can_run_subscriptions,
+        subscribe_check_all
+    ),
+    command!(
+        SubscribePullAll,
+        "subscribe.pull-all",
+        "Subscribe",
+        "Pull All",
+        "Update every subscription now, whatever its rule",
+        &["update"],
+        can_run_subscriptions,
+        subscribe_pull_all
+    ),
+    command!(
         TrashRestoreSelected,
         "trash.restore-selected",
         "Trash",

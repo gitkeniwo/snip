@@ -1069,6 +1069,7 @@ pub enum KeyModeArg {
     Help,
     Git,
     Gist,
+    Subscribe,
 }
 
 #[derive(Subcommand, Debug)]

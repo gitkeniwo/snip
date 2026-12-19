@@ -138,6 +138,8 @@ pub struct PickerModal {
     pub selected: usize,
     pub action: ModalAction,
     pub error: Option<String>,
+    /// Set while the choice is being worked on.
+    pub busy: Option<&'static str>,
     pub allow_custom: bool,
     pub current_value: Option<String>,
     filtered: Vec<PickerItem>,
@@ -153,6 +155,7 @@ impl PickerModal {
             selected: 0,
             action,
             error: None,
+            busy: None,
             allow_custom: false,
             current_value: None,
             filtered,

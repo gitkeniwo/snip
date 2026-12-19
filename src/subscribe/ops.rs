@@ -483,6 +483,11 @@ pub struct AttachTarget {
 }
 
 impl AttachTarget {
+    /// The snippet as it was read, or the reason why it cannot be subscribed.
+    pub fn of(snippet: &Snippet) -> Result<Self> {
+        attachable(snippet)
+    }
+
     /// What attaching would change in the local content. Empty when the texts
     /// are identical, in which case no confirmation is needed.
     pub fn diff(&self, candidate: &Candidate) -> Diff {

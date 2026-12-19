@@ -12,7 +12,7 @@ use super::state::{Pane, StatusLevel};
 use super::theme::TuiTheme;
 use super::widgets;
 use crate::keys::{Keymap, Mode};
-use crate::tui::command::CommandId;
+use crate::tui::command::{self, CommandId, CommandState};
 
 type Shortcut<'a> = (String, &'a str);
 type ShortcutSet<'a> = &'a [Shortcut<'a>];
@@ -84,6 +84,7 @@ const GRAB: &[Mode] = &[Mode::FragmentGrab];
 const TRASH: &[Mode] = &[Mode::Trash];
 const GIT: &[Mode] = &[Mode::Git];
 const GIST: &[Mode] = &[Mode::Gist];
+const SUBSCRIBE: &[Mode] = &[Mode::Subscribe];
 
 const NAV_FULL_SPECS: &[ShortcutSpec] = &[
     shortcut_key!("j/k"; "nav"; GLOBAL => PaneBack, PaneForward),
@@ -139,6 +140,25 @@ pub fn draw_bottom_bar(frame: &mut Frame<'_>, app: &App, area: Rect) {
                     .min(area.right().saturating_sub(1));
                 frame.set_cursor_position((x, area.y));
             }
+            Modal::Url(_) => frame.render_widget(
+                Paragraph::new(Line::from(vec![
+                    Span::styled(
+                        "Enter",
+                        Style::default()
+                            .fg(app.theme.accent)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(" fetch  ", Style::default().fg(app.theme.muted)),
+                    Span::styled(
+                        "Esc",
+                        Style::default()
+                            .fg(app.theme.accent)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(" cancel", Style::default().fg(app.theme.muted)),
+                ])),
+                area,
+            ),
             Modal::Confirm(_) => frame.render_widget(
                 Paragraph::new(Line::from(vec![
                     Span::styled(
@@ -253,6 +273,43 @@ pub fn draw_bottom_bar(frame: &mut Frame<'_>, app: &App, area: Rect) {
                 shortcut!(""; GIST => UiDismiss),
             ],
         )
+    } else if app.subscribe.open && app.subscribe.view.is_some() {
+        (
+            &[
+                shortcut_first!("scroll"; SUBSCRIBE => NavDown, NavUp),
+                shortcut!("apply"; SUBSCRIBE => SubscribeApplyDiff),
+                shortcut!("close"; SUBSCRIBE => UiDismiss),
+            ],
+            &[
+                shortcut!("apply"; SUBSCRIBE => SubscribeApplyDiff),
+                shortcut!("close"; SUBSCRIBE => UiDismiss),
+            ],
+            &[
+                shortcut!(""; SUBSCRIBE => SubscribeApplyDiff),
+                shortcut!(""; SUBSCRIBE => UiDismiss),
+            ],
+        )
+    } else if app.subscribe.open {
+        (
+            &[
+                shortcut!("pull"; SUBSCRIBE => SubscribePull),
+                shortcut!("diff"; SUBSCRIBE => SubscribeDiff),
+                shortcut!("check all"; SUBSCRIBE => SubscribeCheckAll),
+                shortcut!("new"; SUBSCRIBE => SubscribeNew),
+                shortcut!("close"; SUBSCRIBE => UiDismiss),
+            ],
+            &[
+                shortcut!("pull"; SUBSCRIBE => SubscribePull),
+                shortcut!("diff"; SUBSCRIBE => SubscribeDiff),
+                shortcut!("new"; SUBSCRIBE => SubscribeNew),
+                shortcut!("close"; SUBSCRIBE => UiDismiss),
+            ],
+            &[
+                shortcut!(""; SUBSCRIBE => SubscribePull),
+                shortcut!(""; SUBSCRIBE => SubscribeNew),
+                shortcut!(""; SUBSCRIBE => UiDismiss),
+            ],
+        )
     } else if app.fragment_grab.is_some() {
         (
             &[
@@ -360,6 +417,18 @@ pub fn draw_bottom_bar(frame: &mut Frame<'_>, app: &App, area: Rect) {
             }
         }
     };
+    // This panel only offers what applies to the selected snippet.
+    let applicable = |specs: &[ShortcutSpec]| -> Vec<ShortcutSpec> {
+        let applies = |id: &CommandId| (command::get(*id).state)(app) == CommandState::Enabled;
+        specs
+            .iter()
+            .filter(|spec| !app.subscribe.open || spec.commands.iter().all(applies))
+            .copied()
+            .collect()
+    };
+    let full_specs = &applicable(full_specs);
+    let medium_specs = &applicable(medium_specs);
+    let compact_specs = &applicable(compact_specs);
     let mut nav_full = None;
     let mut nav_medium = None;
     let mut nav_compact = None;
@@ -413,6 +482,7 @@ pub fn draw_bottom_bar(frame: &mut Frame<'_>, app: &App, area: Rect) {
         app.theme,
         if app.git.open
             || app.gist.open
+            || app.subscribe.open
             || app.trash.open
             || app.fragment_grab.is_some()
             || app.fragment_context()

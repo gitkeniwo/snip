@@ -35,12 +35,15 @@ impl App {
             || self.git.fetch_in_flight
             || self.git.auto_commit_in_flight
             || self.gist.in_flight
+            || self.subscribe.is_writing()
             || (self.git.backup_on_quit && self.git.probe_in_flight)
     }
 
     pub(crate) fn blocking_quit_message(&self) -> &'static str {
         if self.gist.in_flight {
             "finishing gist operation…"
+        } else if self.subscribe.is_writing() {
+            "finishing subscription…"
         } else if self.git.push_in_flight {
             "finishing background push…"
         } else if self.git.pull_in_flight {
@@ -115,11 +118,14 @@ impl App {
     }
 
     pub(in super::super) fn request_quit(&mut self) -> Vec<Effect> {
+        self.subscribe.cancel_run();
         if self.has_blocking_background_task() {
             self.pending_quit = true;
             self.set_status(self.blocking_quit_message(), StatusLevel::Info);
             return Vec::new();
         }
+        // A half-written update must not be what the backup commits.
+        self.finish_subscription_run();
         if self.git.backup_on_quit {
             // The periodic badge may be a few seconds old; quitting is the one
             // point where the backup decision must use a fresh worktree view.

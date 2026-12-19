@@ -336,6 +336,10 @@ fn missing_exit_bindings(keymap: &Keymap) -> Vec<CheckDiagnostic> {
             Mode::Gist,
             &[CommandId::UiDismiss, CommandId::GistTogglePanel],
         ),
+        (
+            Mode::Subscribe,
+            &[CommandId::UiDismiss, CommandId::SubscribeTogglePanel],
+        ),
     ];
     modes
         .iter()
@@ -369,6 +373,7 @@ fn cross_mode_shadowing(keymap: &Keymap, defaults: &Keymap) -> Vec<CheckDiagnost
         (Mode::Help, Mode::Global, true),
         (Mode::Git, Mode::Global, true),
         (Mode::Gist, Mode::Global, true),
+        (Mode::Subscribe, Mode::Global, true),
     ];
     let mut messages = BTreeSet::new();
     for (mode, inherited, allowlist_only) in relationships {
@@ -421,6 +426,7 @@ fn key_mode(mode: KeyModeArg) -> Mode {
         KeyModeArg::Help => Mode::Help,
         KeyModeArg::Git => Mode::Git,
         KeyModeArg::Gist => Mode::Gist,
+        KeyModeArg::Subscribe => Mode::Subscribe,
     }
 }
 

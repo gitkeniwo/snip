@@ -15,6 +15,7 @@ use super::preview;
 use super::selection::text_width;
 use super::snippet_list;
 use super::state::Pane;
+use super::subscribe_panel;
 use super::top_bar;
 use super::trash;
 use super::widgets;
@@ -75,6 +76,9 @@ pub fn draw(frame: &mut Frame<'_>, app: &mut App) {
     }
     if app.gist.open && app.modal.is_none() {
         gist_panel::draw_gist(frame, area, app);
+    }
+    if app.subscribe.open && app.modal.is_none() {
+        subscribe_panel::draw_subscribe(frame, area, app);
     }
     palette::draw_palette(frame, area, app);
     if let Some(ref mut modal) = app.modal {

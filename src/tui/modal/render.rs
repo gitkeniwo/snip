@@ -11,6 +11,7 @@ use crate::tui::widgets;
 pub fn draw_modal(frame: &mut Frame<'_>, area: Rect, modal: &mut Modal, theme: TuiTheme) {
     match modal {
         Modal::Input(_) => {}
+        Modal::Url(url) => url.draw(frame, area, theme),
         Modal::Confirm(confirm) => {
             let popup = widgets::centered_rect(62, 8, area);
             frame.render_widget(Clear, popup);
@@ -96,7 +97,12 @@ pub fn draw_modal(frame: &mut Frame<'_>, area: Rect, modal: &mut Modal, theme: T
                 popup,
                 &mut state,
             );
-            if let Some(error) = &picker.error {
+            let message = match (&picker.error, picker.busy) {
+                (Some(error), _) => Some((error.clone(), theme.error)),
+                (None, Some(label)) => Some((label.to_owned(), theme.muted)),
+                (None, None) => None,
+            };
+            if let Some((message, color)) = message {
                 let error_area = Rect {
                     x: popup.x.saturating_add(2),
                     y: popup.bottom().saturating_sub(2),
@@ -104,7 +110,7 @@ pub fn draw_modal(frame: &mut Frame<'_>, area: Rect, modal: &mut Modal, theme: T
                     height: 1,
                 };
                 frame.render_widget(
-                    Paragraph::new(error.clone()).style(Style::default().fg(theme.error)),
+                    Paragraph::new(message).style(Style::default().fg(color)),
                     error_area,
                 );
             }

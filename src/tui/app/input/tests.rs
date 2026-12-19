@@ -21,11 +21,12 @@ enum TestMode {
     Help,
     Git,
     Gist,
+    Subscribe,
     Search,
 }
 
 impl TestMode {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Global,
         Self::Sidebar,
         Self::List,
@@ -36,6 +37,7 @@ impl TestMode {
         Self::Help,
         Self::Git,
         Self::Gist,
+        Self::Subscribe,
         Self::Search,
     ];
 
@@ -51,6 +53,7 @@ impl TestMode {
             Self::Help => Mode::Help,
             Self::Git => Mode::Git,
             Self::Gist => Mode::Gist,
+            Self::Subscribe => Mode::Subscribe,
             Self::Search => Mode::Search,
         }
     }
@@ -74,6 +77,7 @@ fn prepare(app: &mut App, mode: TestMode) {
     app.git.open = false;
     app.git.operation_queued = false;
     app.gist.open = false;
+    app.subscribe.open = false;
     app.search.active = false;
     app.palette.close();
     app.modal = None;
@@ -104,6 +108,7 @@ fn prepare(app: &mut App, mode: TestMode) {
         TestMode::Help => app.show_help = true,
         TestMode::Git => app.git.open = true,
         TestMode::Gist => app.gist.open = true,
+        TestMode::Subscribe => app.subscribe.open = true,
         TestMode::Search => app.search.active = true,
     }
 }
@@ -169,6 +174,7 @@ fn characterization_table() -> Vec<(TestMode, Vec<(&'static str, CommandId)>)> {
             ("}", CommandId::PreviewNextParagraph),
             ("ctrl-g", CommandId::GitToggleConsole),
             ("ctrl-s", CommandId::GistTogglePanel),
+            ("ctrl-f", CommandId::SubscribeTogglePanel),
         ],
     ));
 
@@ -321,6 +327,28 @@ fn characterization_table() -> Vec<(TestMode, Vec<(&'static str, CommandId)>)> {
         ],
     ));
 
+    table.push((
+        TestMode::Subscribe,
+        [
+            &navigation[..],
+            &[
+                ("p", CommandId::SubscribePull),
+                ("v", CommandId::SubscribeDiff),
+                ("m", CommandId::SubscribeCycleRule),
+                ("o", CommandId::SubscribeOpenInBrowser),
+                ("y", CommandId::SubscribeCopyUrl),
+                ("d", CommandId::SubscribeDetach),
+                ("i", CommandId::SubscribeCycleStartupRule),
+                ("r", CommandId::SubscribeCheckAll),
+                ("P", CommandId::SubscribePullAll),
+                ("n", CommandId::SubscribeNew),
+                ("a", CommandId::SubscribeAttach),
+                ("enter", CommandId::SubscribeApplyDiff),
+            ],
+        ]
+        .concat(),
+    ));
+
     // Search binds nothing of its own; everything unclaimed is query text.
     table.push((TestMode::Search, Vec::new()));
 
@@ -375,6 +403,11 @@ fn handwritten_dispatch_pins_shadowing_and_inline_closers() {
     assert_eq!(app.last_command, Some(CommandId::GistTogglePanel));
     assert!(!app.gist.open);
 
+    prepare(&mut app, TestMode::Subscribe);
+    send(&mut app, "ctrl-f");
+    assert_eq!(app.last_command, Some(CommandId::SubscribeTogglePanel));
+    assert!(!app.subscribe.open);
+
     prepare(&mut app, TestMode::Help);
     send(&mut app, "?");
     assert_eq!(app.last_command, Some(CommandId::ViewToggleHelp));
@@ -396,6 +429,7 @@ fn escape_dismisses_whatever_owns_the_keyboard() {
         TestMode::Help,
         TestMode::Git,
         TestMode::Gist,
+        TestMode::Subscribe,
     ] {
         prepare(&mut app, mode);
         send(&mut app, "esc");
@@ -442,6 +476,11 @@ fn search_keeps_the_panel_toggles_reachable() {
     send(&mut app, "ctrl-s");
     assert_eq!(app.last_command, Some(CommandId::GistTogglePanel));
     assert!(app.gist.open);
+
+    prepare(&mut app, TestMode::Search);
+    send(&mut app, "ctrl-f");
+    assert_eq!(app.last_command, Some(CommandId::SubscribeTogglePanel));
+    assert!(app.subscribe.open);
 
     // Nothing else escapes the query editor, including chords the panes bind.
     for chord in ["q", "j", ":", "/", "T", "1"] {
@@ -522,6 +561,10 @@ fn characterized_elsewhere() -> Vec<(TestMode, &'static str)> {
         (TestMode::Help, "esc"),
         (TestMode::Git, "esc"),
         (TestMode::Gist, "esc"),
+        (TestMode::Subscribe, "esc"),
+        // panel_fits_narrow_and_short_terminals
+        (TestMode::Subscribe, "home"),
+        (TestMode::Subscribe, "end"),
     ]
 }
 
@@ -563,6 +606,7 @@ fn control_c_is_an_unconditional_escape_hatch() {
         TestMode::Help,
         TestMode::Git,
         TestMode::Gist,
+        TestMode::Subscribe,
     ] {
         prepare(&mut app, mode);
         send(&mut app, "ctrl-c");

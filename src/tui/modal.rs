@@ -2,21 +2,27 @@ mod confirm;
 mod input;
 mod picker;
 mod render;
+mod url;
+
+use std::sync::Arc;
 
 use uuid::Uuid;
 
 use super::editor::EditRequest;
+use crate::subscribe::{Candidate, GistFiles};
 
 pub use confirm::ConfirmModal;
 pub use input::{InputModal, TextInput};
 pub use picker::{PickerItem, PickerModal};
 pub use render::draw_modal;
+pub use url::{Recognized, UrlModal};
 
 #[derive(Clone, Debug)]
 pub enum Modal {
     Input(InputModal),
     Confirm(ConfirmModal),
     Picker(PickerModal),
+    Url(UrlModal),
 }
 
 impl Modal {
@@ -25,7 +31,39 @@ impl Modal {
             Self::Input(modal) => &modal.action,
             Self::Confirm(modal) => &modal.action,
             Self::Picker(modal) => &modal.action,
+            Self::Url(modal) => &modal.action,
         }
+    }
+
+    /// Shows that the answer is being worked on. The prompt stays open, so that
+    /// an error can be corrected in it.
+    pub fn set_busy(&mut self, label: &'static str) {
+        match self {
+            Self::Picker(modal) => modal.busy = Some(label),
+            Self::Url(modal) => modal.busy = Some(label),
+            Self::Input(_) | Self::Confirm(_) => {}
+        }
+    }
+
+    pub fn is_busy(&self) -> bool {
+        match self {
+            Self::Picker(modal) => modal.busy.is_some(),
+            Self::Url(modal) => modal.busy.is_some(),
+            Self::Input(_) | Self::Confirm(_) => false,
+        }
+    }
+
+    /// Ends the work started with [`Modal::set_busy`].
+    pub fn fail(&mut self, message: String, hint: Option<String>) {
+        match self {
+            Self::Picker(modal) => modal.busy = None,
+            Self::Url(modal) => {
+                modal.busy = None;
+                modal.hint = hint;
+            }
+            Self::Input(_) | Self::Confirm(_) => {}
+        }
+        self.set_error(message);
     }
 
     pub fn set_error(&mut self, error: impl Into<String>) {
@@ -34,37 +72,100 @@ impl Modal {
             Self::Input(modal) => modal.error = error,
             Self::Confirm(modal) => modal.error = error,
             Self::Picker(modal) => modal.error = error,
+            Self::Url(modal) => modal.error = error,
         }
     }
 }
 
 #[derive(Clone, Debug)]
 pub enum ModalAction {
-    RenameSnippet { id: Uuid },
-    RenameFragment { id: Uuid, fragment_index: usize },
-    DeleteFragment { id: Uuid, fragment_index: usize },
-    MoveSnippet { id: Uuid },
-    EditTags { id: Uuid },
-    EditLanguage { id: Uuid, fragment_index: usize },
-    DeleteSnippet { id: Uuid },
+    RenameSnippet {
+        id: Uuid,
+    },
+    RenameFragment {
+        id: Uuid,
+        fragment_index: usize,
+    },
+    DeleteFragment {
+        id: Uuid,
+        fragment_index: usize,
+    },
+    MoveSnippet {
+        id: Uuid,
+    },
+    EditTags {
+        id: Uuid,
+    },
+    EditLanguage {
+        id: Uuid,
+        fragment_index: usize,
+    },
+    DeleteSnippet {
+        id: Uuid,
+    },
     ForceEdit(EditRequest),
     CreateTitle,
-    CreateFolder { title: String },
-    CreateLanguage { title: String, folder: String },
-    CreateFolderUnder { parent: String },
-    RenameFolder { path: String },
-    MoveFolder { path: String },
-    DeleteFolder { path: String },
-    RenameTag { tag: String },
-    DeleteTag { tag: String },
-    PurgeSnippet { entry_id: String },
+    CreateFolder {
+        title: String,
+    },
+    CreateLanguage {
+        title: String,
+        folder: String,
+    },
+    CreateFolderUnder {
+        parent: String,
+    },
+    RenameFolder {
+        path: String,
+    },
+    MoveFolder {
+        path: String,
+    },
+    DeleteFolder {
+        path: String,
+    },
+    RenameTag {
+        tag: String,
+    },
+    DeleteTag {
+        tag: String,
+    },
+    PurgeSnippet {
+        entry_id: String,
+    },
     GitCommit,
     GitAutoCommitInterval,
     PickTheme,
-    GistAttach { id: Uuid },
-    GistDelete { id: Uuid },
-    GistDetach { id: Uuid },
-    GistPushPublic { id: Uuid },
+    GistAttach {
+        id: Uuid,
+    },
+    GistDelete {
+        id: Uuid,
+    },
+    GistDetach {
+        id: Uuid,
+    },
+    GistPushPublic {
+        id: Uuid,
+    },
+    /// `attach` is the snippet to subscribe, or `None` to create one.
+    SubscribeUrl {
+        attach: Option<Uuid>,
+    },
+    SubscribeFile {
+        attach: Option<Uuid>,
+        gist: Arc<GistFiles>,
+    },
+    SubscribeTitle {
+        candidate: Arc<Candidate>,
+    },
+    SubscribeFolder {
+        candidate: Arc<Candidate>,
+        title: String,
+    },
+    SubscribeDetach {
+        id: Uuid,
+    },
 }
 
 #[cfg(test)]
