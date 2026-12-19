@@ -19,6 +19,7 @@ pub mod selection;
 pub mod sidebar;
 pub mod snippet_list;
 pub mod state;
+pub mod subscribe_panel;
 pub mod theme;
 pub mod top_bar;
 pub mod trash;

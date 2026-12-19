@@ -13,7 +13,7 @@ use crate::config::TuiDensitySetting;
 const MIN_TITLE_WIDTH: usize = 10;
 const BADGE_COLUMN_WIDTH: usize = 4;
 const DATE_COLUMN_WIDTH: usize = 7;
-const GIST_COLUMN_WIDTH: usize = 3;
+const REMOTE_COLUMN_WIDTH: usize = 3;
 const COMPACT_PIN_WIDTH: usize = 2;
 const LOCKED_MARKER_WIDTH: usize = 2;
 
@@ -135,36 +135,37 @@ fn find_ascii_case_insensitive(haystack: &[u8], needle_lower: &[u8]) -> Option<(
 /// Optional row columns, removed in priority order to protect the title.
 struct RowColumns {
     date: bool,
-    gist: bool,
+    remote: bool,
     badge: bool,
 }
 
 struct TableColumns {
-    gist: bool,
+    remote: bool,
     badge: bool,
     pin_gutter: bool,
 }
 
 /// Chooses decoration by its measured display width rather than a terminal-width
-/// threshold. The date gives way first, then the gist column, then the language
+/// threshold. The date gives way first, then the gist or
+/// subscription column, then the language
 /// badge; `reserved` is state that must always remain visible.
 fn row_columns(
     width: usize,
     date_available: bool,
-    gist_available: bool,
+    remote_available: bool,
     badge_available: bool,
     reserved: usize,
 ) -> RowColumns {
     let mut columns = RowColumns {
         date: date_available,
-        gist: gist_available,
+        remote: remote_available,
         badge: badge_available,
     };
     let fits = |columns: &RowColumns| {
         reserved
             + MIN_TITLE_WIDTH
             + usize::from(columns.date) * DATE_COLUMN_WIDTH
-            + usize::from(columns.gist) * GIST_COLUMN_WIDTH
+            + usize::from(columns.remote) * REMOTE_COLUMN_WIDTH
             + usize::from(columns.badge) * BADGE_COLUMN_WIDTH
             <= width
     };
@@ -172,7 +173,7 @@ fn row_columns(
         columns.date = false;
     }
     if !fits(&columns) {
-        columns.gist = false;
+        columns.remote = false;
     }
     if !fits(&columns) {
         columns.badge = false;
@@ -191,14 +192,14 @@ fn table_columns_from_summary(
     let fixed_width = |locked| {
         usize::from(compact) * COMPACT_PIN_WIDTH + usize::from(locked) * LOCKED_MARKER_WIDTH
     };
-    let mut gist = compact && summary.any_badge;
-    if gist {
+    let mut remote = compact && summary.any_badge;
+    if remote {
         for combo in 0..4u8 {
             if summary.flags_mask & (1 << combo) != 0 {
                 let date_available = (combo & 0b10) != 0;
                 let locked = (combo & 0b01) != 0;
-                if !row_columns(width, date_available, true, true, fixed_width(locked)).gist {
-                    gist = false;
+                if !row_columns(width, date_available, true, true, fixed_width(locked)).remote {
+                    remote = false;
                     break;
                 }
             }
@@ -209,26 +210,26 @@ fn table_columns_from_summary(
         if summary.flags_mask & (1 << combo) != 0 {
             let date_available = (combo & 0b10) != 0;
             let locked = (combo & 0b01) != 0;
-            if !row_columns(width, date_available, gist, true, fixed_width(locked)).badge {
+            if !row_columns(width, date_available, remote, true, fixed_width(locked)).badge {
                 badge = false;
                 break;
             }
         }
     }
     TableColumns {
-        gist,
+        remote,
         badge,
         pin_gutter: summary.any_pinned,
     }
 }
 
 #[cfg(test)]
-fn table_columns<I>(width: usize, gist_available: bool, compact: bool, rows: I) -> TableColumns
+fn table_columns<I>(width: usize, remote_available: bool, compact: bool, rows: I) -> TableColumns
 where
     I: IntoIterator<Item = (bool, bool, bool)>,
 {
     let mut summary = VisibleListSummary {
-        any_badge: gist_available,
+        any_badge: remote_available,
         ..VisibleListSummary::default()
     };
     for (date_available, locked, pinned) in rows {
@@ -237,22 +238,27 @@ where
     table_columns_from_summary(width, compact, summary)
 }
 
-/// Width of the gist marker in a row: one leading space plus the glyph, or
-/// zero when the snippet has no badge. Rendered immediately before the locked
-/// marker, so both reserve the same space in the row arithmetic.
-fn gist_marker(app: &App, snippet: &crate::domain::Snippet) -> Option<[Span<'static>; 2]> {
+/// The gist or subscription badge of a row; a snippet never has both. It takes
+/// one leading space plus the glyph, and is rendered immediately before the
+/// locked marker, so both reserve the same space in the row arithmetic.
+fn remote_marker(app: &App, snippet: &crate::domain::Snippet) -> Option<[Span<'static>; 2]> {
     app.gist_badges
         .get(&snippet.id)
         .map(|badge| crate::tui::gist_panel::glyph(*badge, app.theme))
+        .or_else(|| {
+            app.subscriptions
+                .get(&snippet.id)
+                .map(|badge| crate::tui::subscribe_panel::glyph(badge.state, app.theme))
+        })
 }
 
 fn fallback_visible_summary(app: &App) -> VisibleListSummary {
     let mut summary = VisibleListSummary::default();
-    let has_any_badges = !app.gist_badges.is_empty();
+    let has_any_badges = app.has_row_badges();
     for row in &app.visible {
         if let Some(snippet) = app.catalog.get(row.snippet_id) {
             summary.record(
-                has_any_badges && app.gist_badges.contains_key(&row.snippet_id),
+                has_any_badges && app.has_row_badge(row.snippet_id),
                 snippet_date_yymmdd_bytes(snippet).is_some(),
                 snippet.locked,
                 snippet.pinned,
@@ -290,14 +296,14 @@ pub(crate) fn visible_items(
     };
     let matcher_ref = search_matcher.as_ref().map(MatcherRef::as_ref);
     // Compact rows reserve the badge cell for every row so the date column stays
-    // aligned, but only when some visible snippet is actually published —
-    // a library with no gists gives up no width at all.
+    // aligned, but only when some visible snippet is actually published
+    // or subscribed — a library with neither gives up no width at all.
     let summary = if app.visible_summary.flags_mask != 0 {
         app.visible_summary
     } else {
         fallback_visible_summary(app)
     };
-    // Badge and gist columns shift every title, while the pin gutter shifts the
+    // Language and remote columns shift every title, while the pin gutter shifts the
     // second line. All three are table decisions so mixed state stays aligned.
     let table_columns =
         table_columns_from_summary(width, app.density == TuiDensitySetting::Compact, summary);
@@ -312,7 +318,7 @@ pub(crate) fn visible_items(
             let columns = row_columns(
                 width,
                 date_bytes.is_some(),
-                table_columns.gist,
+                table_columns.remote,
                 table_columns.badge,
                 COMPACT_PIN_WIDTH + usize::from(snippet.locked) * LOCKED_MARKER_WIDTH,
             );
@@ -321,7 +327,7 @@ pub(crate) fn visible_items(
                 snippet,
                 width,
                 date_bytes.filter(|_| columns.date),
-                columns.gist,
+                columns.remote,
                 columns.badge,
                 matcher_ref,
             );
@@ -337,7 +343,7 @@ pub(crate) fn visible_items(
         }
         // Comfortable rows carry the badge at the end of line two, so line
         // one reserves nothing for it.
-        let badge = gist_marker(app, snippet);
+        let badge = remote_marker(app, snippet);
         let badge_width = badge
             .as_ref()
             .map_or(0, |_| crate::tui::gist_panel::GLYPH_WIDTH + 1);
@@ -449,16 +455,16 @@ fn compact_line(
     snippet: &crate::domain::Snippet,
     width: usize,
     date: Option<[u8; 6]>,
-    show_gist: bool,
+    show_remote: bool,
     show_badge: bool,
     search_matcher: Option<&SearchHighlighter>,
 ) -> Line<'static> {
     let badge_width = usize::from(show_badge) * BADGE_COLUMN_WIDTH;
     let date_width = usize::from(date.is_some()) * DATE_COLUMN_WIDTH;
-    let gist_width = usize::from(show_gist) * GIST_COLUMN_WIDTH;
+    let remote_width = usize::from(show_remote) * REMOTE_COLUMN_WIDTH;
     let marker_width = usize::from(snippet.locked) * LOCKED_MARKER_WIDTH;
     let available = width
-        .saturating_sub(badge_width + COMPACT_PIN_WIDTH + date_width + gist_width + marker_width);
+        .saturating_sub(badge_width + COMPACT_PIN_WIDTH + date_width + remote_width + marker_width);
     let folder = format!(
         " [{}]",
         crate::domain::folder_label(&snippet.folder).replace('/', " > ")
@@ -473,7 +479,7 @@ fn compact_line(
         &folder,
         &tags,
         available,
-        date.is_none() && !show_gist && !snippet.locked,
+        date.is_none() && !show_remote && !snippet.locked,
     );
     let used = badge_width
         + COMPACT_PIN_WIDTH
@@ -481,7 +487,7 @@ fn compact_line(
         + text_width(&folder) as usize
         + text_width(&tags) as usize
         + date_width
-        + gist_width
+        + remote_width
         + marker_width;
 
     let mut spans = Vec::new();
@@ -516,8 +522,8 @@ fn compact_line(
     spans.push(Span::raw(" ".repeat(width.saturating_sub(used))));
     // Ahead of the date, and padded to a constant width when any row carries a
     // badge, so the six-digit date column lines up down the whole list.
-    if show_gist {
-        match gist_marker(app, snippet) {
+    if show_remote {
+        match remote_marker(app, snippet) {
             Some(badge) => {
                 spans.push(Span::raw(" "));
                 spans.extend(badge);
@@ -879,17 +885,17 @@ mod tests {
 
         let compact_full = row_columns(26, true, true, true, COMPACT_PIN_WIDTH);
         assert!(compact_full.date);
-        assert!(compact_full.gist);
+        assert!(compact_full.remote);
         assert!(compact_full.badge);
 
         let compact_without_date = row_columns(25, true, true, true, COMPACT_PIN_WIDTH);
         assert!(!compact_without_date.date);
-        assert!(compact_without_date.gist);
+        assert!(compact_without_date.remote);
         assert!(compact_without_date.badge);
 
         let compact_without_gist = row_columns(18, true, true, true, COMPACT_PIN_WIDTH);
         assert!(!compact_without_gist.date);
-        assert!(!compact_without_gist.gist);
+        assert!(!compact_without_gist.remote);
         assert!(compact_without_gist.badge);
     }
 
@@ -903,8 +909,10 @@ mod tests {
         let compact = table_columns(16, false, true, [(true, true, true), (true, false, false)]);
         assert!(!compact.badge);
 
-        assert!(table_columns(20, true, true, [(false, false, false)]).gist);
-        assert!(!table_columns(20, true, true, [(false, false, false), (true, true, false)]).gist);
+        assert!(table_columns(20, true, true, [(false, false, false)]).remote);
+        assert!(
+            !table_columns(20, true, true, [(false, false, false), (true, true, false)]).remote
+        );
     }
 
     #[test]
@@ -1067,12 +1075,12 @@ mod tests {
                             let expected_gist = compact
                                 && any_badge
                                 && rows.iter().all(|&(d, l)| {
-                                    row_columns(width, d, true, true, fixed_width(l)).gist
+                                    row_columns(width, d, true, true, fixed_width(l)).remote
                                 });
                             let expected_badge = rows.iter().all(|&(d, l)| {
                                 row_columns(width, d, expected_gist, true, fixed_width(l)).badge
                             });
-                            assert_eq!(fast.gist, expected_gist);
+                            assert_eq!(fast.remote, expected_gist);
                             assert_eq!(fast.badge, expected_badge);
                             assert_eq!(fast.pin_gutter, any_pinned);
                         }

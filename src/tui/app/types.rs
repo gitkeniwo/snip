@@ -32,6 +32,7 @@ use super::super::snippet_list::{CachedSearchMatcher, VisibleListSummary};
 use super::super::state::{
     Filter, Pane, SearchState, SidebarState, SortMode, StatusMessage, VisibleRow,
 };
+use super::super::subscribe_panel::SubscriptionBadge;
 use super::super::theme::{Appearance, TuiTheme};
 use super::super::trash::TrashState;
 
@@ -205,6 +206,10 @@ pub struct App {
     pub gist_badges: HashMap<Uuid, GistBadge>,
     pub focus: Pane,
     pub sidebar: SidebarState,
+    /// Only subscribed snippets have an entry.
+    pub subscriptions: HashMap<Uuid, SubscriptionBadge>,
+    /// A subscription check is running in the background.
+    pub subscription_check_running: bool,
     pub filter: Filter,
     pub search: SearchState,
     pub(crate) search_matcher: CachedSearchMatcher,

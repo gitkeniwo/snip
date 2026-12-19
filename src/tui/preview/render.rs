@@ -237,6 +237,11 @@ fn draw_preview_header(
         push_marker(mark, &mut markers);
         markers.push(status);
     }
+    if let Some(badge) = app.subscriptions.get(&snippet.id) {
+        let [mark, status] = crate::tui::subscribe_panel::glyph(badge.state, app.theme);
+        push_marker(mark, &mut markers);
+        markers.push(status);
+    }
     // Flush right, matching the dates on the metadata line directly below.
     // Widths are measured in display cells (`text_width`), not characters:
     // a wide glyph such as CJK text occupies two cells, and char-counting
