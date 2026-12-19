@@ -163,6 +163,7 @@ mod tests {
             file: format!("fragments/{index:03}-{name}"),
             note: note.then_some(format!("notes/{index:03}.md")),
             source_language: None,
+            subscription: None,
             extra: toml::Table::new(),
         }
     }

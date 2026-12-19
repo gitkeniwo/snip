@@ -100,6 +100,7 @@ pub(crate) fn create_snippet_unlocked(
             file: fragment_file,
             note: note_path,
             source_language: options.source_language.clone(),
+            subscription: None,
             extra: toml::Table::new(),
         }],
         extra: toml::Table::new(),

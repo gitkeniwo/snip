@@ -82,6 +82,7 @@ mod tests {
                 file: format!("fragments/001-{name}"),
                 note: note.map(|_| format!("notes/{name}.md")),
                 source_language: None,
+                subscription: None,
                 extra: toml::Table::new(),
             },
             content: content.to_owned(),

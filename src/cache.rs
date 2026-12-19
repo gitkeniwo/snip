@@ -9,8 +9,8 @@ use uuid::Uuid;
 
 use crate::domain::{
     BriefSearch, CatalogSnapshot, Fingerprint, Fragment, FragmentManifest, MetadataCatalog,
-    RemoteRecord, Snippet, SnippetManifest, SnippetMeta, SourceMetadata, build_sorted_ids,
-    citation_prefix_from_neighbors,
+    RemoteRecord, Snippet, SnippetManifest, SnippetMeta, SourceMetadata, SubscriptionRecord,
+    build_sorted_ids, citation_prefix_from_neighbors,
 };
 use crate::error::{Result, SnipError};
 use crate::filesystem::Library;
@@ -21,7 +21,7 @@ use crate::search::{SearchQuery, search_brief_candidates};
 const CACHE_DIR_REL: &str = ".snip/cache";
 const CACHE_FILE_NAME: &str = "catalog.v1.bin";
 const MAGIC: [u8; 10] = *b"SNIPCACHE\0";
-const CACHE_VERSION: u32 = 1;
+const CACHE_VERSION: u32 = 2;
 const HEADER_LEN: usize = 10 + 4 + 8 + 4 + (8 + 8 + 32) * 3; // 170 bytes
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1793,6 +1793,16 @@ fn encode_manifest(writer: &mut Writer, manifest: &SnippetManifest) -> Option<()
         writer.write_str(&fragment.file)?;
         writer.write_opt_str(&fragment.note)?;
         writer.write_opt_str(&fragment.source_language)?;
+        match &fragment.subscription {
+            None => writer.write_u8(0),
+            Some(subscription) => {
+                writer.write_u8(1);
+                writer.write_str(&subscription.url)?;
+                writer.write_str(&subscription.digest)?;
+                writer.write_opt_str(&subscription.update)?;
+                writer.write_extra(&subscription.extra)?;
+            }
+        }
         writer.write_extra(&fragment.extra)?;
     }
     writer.write_extra(&manifest.extra)
@@ -1891,7 +1901,7 @@ fn decode_manifest(reader: &mut Reader<'_>) -> Option<SnippetManifest> {
             extra: reader.read_extra()?,
         });
     }
-    let frag_count = reader.read_count(31)?;
+    let frag_count = reader.read_count(32)?;
     let mut fragments = Vec::with_capacity(frag_count);
     for _ in 0..frag_count {
         fragments.push(FragmentManifest {
@@ -1901,6 +1911,16 @@ fn decode_manifest(reader: &mut Reader<'_>) -> Option<SnippetManifest> {
             file: reader.read_str()?,
             note: reader.read_opt_str()?,
             source_language: reader.read_opt_str()?,
+            subscription: match reader.read_u8()? {
+                0 => None,
+                1 => Some(SubscriptionRecord {
+                    url: reader.read_str()?,
+                    digest: reader.read_str()?,
+                    update: reader.read_opt_str()?,
+                    extra: reader.read_extra()?,
+                }),
+                _ => return None,
+            },
             extra: reader.read_extra()?,
         });
     }
@@ -2315,6 +2335,7 @@ mod tests {
                 assert_eq!(fa.file, fb.file);
                 assert_eq!(fa.note, fb.note);
                 assert_eq!(fa.source_language, fb.source_language);
+                assert_eq!(fa.subscription, fb.subscription);
                 assert_eq!(fa.extra, fb.extra);
                 assert_eq!(fa.content, fb.content);
                 assert_eq!(fa.note_content, fb.note_content);
@@ -2380,6 +2401,9 @@ mod tests {
             "[custom_nested]\nkey = \"val\"\narr = [1, 2]\n\n[[remotes]]\nkind = \"gist\"\nhost = \"github.com\"\nid = \"abc\"\nurl = \"https://gist.github.com/abc\"\npublic = true\nfiles = [\"compose.yaml\"]\nextra_remote = \"keep-me\"\n\n[[fragments]]",
         );
         raw.push_str("frag_extra = \"preserve-frag\"\n");
+        raw.push_str(
+            "\n[fragments.subscription]\nurl = \"https://example.com/a\"\ndigest = \"ab\"\nupdate = \"hourly\"\nsub_extra = 9\n",
+        );
         fs::write(&manifest_path, raw).unwrap();
 
         // Also create an empty folder with .keep.
@@ -2406,6 +2430,12 @@ mod tests {
             warm.snippets[0].loaded_fragments[0].extra["frag_extra"].as_str(),
             Some("preserve-frag")
         );
+        let (index, record) = warm.snippets[0].subscribed_fragment().unwrap();
+        assert_eq!(index, 0);
+        assert_eq!(record.url, "https://example.com/a");
+        assert_eq!(record.digest, "ab");
+        assert_eq!(record.update.as_deref(), Some("hourly"));
+        assert_eq!(record.extra["sub_extra"].as_integer(), Some(9));
 
         // Metadata-only loader sees identical metadata and valid content_bytes.
         let meta_only = load_metadata_only(&library).unwrap().unwrap();
@@ -2632,6 +2662,17 @@ mod tests {
         fs::write(&path, &bad_version).unwrap();
         assert!(load_metadata_only(&library).unwrap().is_none());
         assert_catalog_eq(&library.scan().unwrap(), &expected);
+
+        // Version 1 predates subscriptions, so its fragments decode differently.
+        let mut old_version = valid_bytes.clone();
+        old_version[10..14].copy_from_slice(&1u32.to_le_bytes());
+        fs::write(&path, &old_version).unwrap();
+        assert!(load_metadata_only(&library).unwrap().is_none());
+        assert_catalog_eq(&library.scan().unwrap(), &expected);
+        assert_eq!(
+            fs::read(&path).unwrap()[10..14],
+            CACHE_VERSION.to_le_bytes()
+        );
 
         // Truncated file
         fs::write(&path, &valid_bytes[..HEADER_LEN + 5]).unwrap();

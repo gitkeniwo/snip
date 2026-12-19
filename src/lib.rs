@@ -28,7 +28,8 @@ pub use config::{
 pub use domain::{
     CatalogSnapshot, ChangeSet, Fingerprint, Fragment, FragmentManifest, LibraryManifest,
     MetadataCatalog, RemoteRecord, SearchResult, Snippet, SnippetManifest, SnippetMeta,
-    SourceMetadata, TagDefinition, TagRegistry, UNCATEGORIZED, folder_label,
+    SourceMetadata, SubscriptionRecord, TagDefinition, TagRegistry, UNCATEGORIZED, UpdateRule,
+    folder_label,
 };
 pub use error::{ErrorKind, Result, SnipError};
 pub use filesystem::Library;

@@ -146,6 +146,7 @@ mod tests {
             file: "fragments/001-body.md".to_owned(),
             note: None,
             source_language: None,
+            subscription: None,
             extra: toml::Table::new(),
         };
         let fragment = Fragment {

@@ -195,6 +195,7 @@ mod tests {
                 file: file.to_owned(),
                 note: None,
                 source_language: None,
+                subscription: None,
                 extra: toml::Table::new(),
             },
             content: content.to_owned(),

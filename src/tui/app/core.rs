@@ -1615,6 +1615,7 @@ mod tests {
                 file: "fragments/001.sh".to_owned(),
                 note: None,
                 source_language: None,
+                subscription: None,
                 extra: toml::Table::new(),
             },
             content: "first\n  echo needle  \n".to_owned(),
