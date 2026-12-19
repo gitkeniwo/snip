@@ -9,6 +9,8 @@ Use --force only when overwriting concurrent changes or bypassing a lock is inte
 
 The external-editor form accepts --create to create a missing snippet before opening it. It cannot be combined with --if-hash or content and metadata mutation flags; use snip create for non-interactive creation. On a missing selector, --folder, --tag, and --language configure the new snippet. A selector containing a slash uses everything before the final slash as the folder and the final component as the title.
 
+The content of a fragment that follows a remote file is read-only, and --force does not change that; run snip subscribe detach first to edit it. See snip-subscribe(1).
+
 %%EXAMPLES
 Rename a snippet with optimistic concurrency:
 
@@ -34,4 +36,4 @@ Move a folder to a new parent:
     snip folder move Scripts/Shell Archive/Shell
 
 %%SEE ALSO
-snip(1), snip-create(1), snip-query(1), snip-trash(1), sniplib(5), snip-agents(7)
+snip(1), snip-create(1), snip-query(1), snip-trash(1), snip-subscribe(1), sniplib(5), snip-agents(7)

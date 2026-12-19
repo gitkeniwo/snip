@@ -485,6 +485,8 @@ pub struct SnippetMeta {
     pub fingerprint: Fingerprint,
     pub fragments: usize,
     pub content_bytes: usize,
+    /// A fragment's content follows a remote file.
+    pub subscribed: bool,
     pub package_path: PathBuf,
 }
 
@@ -525,6 +527,7 @@ impl MetadataCatalog {
             .map(|snippet| {
                 let content_bytes = snippet.content_bytes();
                 let fragments = snippet.loaded_fragments.len();
+                let subscribed = snippet.subscribed_fragment().is_some();
                 SnippetMeta {
                     id: snippet.manifest.id,
                     title: snippet.manifest.title,
@@ -537,6 +540,7 @@ impl MetadataCatalog {
                     fingerprint: snippet.fingerprint,
                     fragments,
                     content_bytes,
+                    subscribed,
                     package_path: snippet.package_path,
                 }
             })

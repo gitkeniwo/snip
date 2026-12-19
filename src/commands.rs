@@ -10,6 +10,7 @@ pub mod onboard;
 pub mod output;
 pub mod query;
 pub mod snippet;
+pub mod subscribe;
 pub mod system;
 pub mod theme;
 pub mod trash;
@@ -142,6 +143,9 @@ pub fn run(cli: &Cli) -> Result<()> {
         Command::Organize(args) => system::command_organize(&library, args, output),
         Command::Git(args) => system::command_git(&library, args, output),
         Command::Gist(args) => gist::command_gist(&library, args, output),
+        Command::Subscribe(args) => {
+            subscribe::command_subscribe(&library, args, output, color, &config)
+        }
         Command::Config(_)
         | Command::Init(_)
         | Command::Import(_)

@@ -60,6 +60,7 @@ pub fn command_info(library: &Library, output: OutputMode) -> Result<()> {
 pub fn command_list(library: &Library, args: &FilterArgs, output: OutputMode) -> Result<()> {
     let catalog = library.scan_metadata()?;
     let mut snippets = filter_snippet_metas(&catalog, args.folder_filter(), args.tag.as_deref());
+    snippets.retain(|snippet| snippet.subscribed || !args.subscribed);
     snippets.sort_by(|left, right| args.sort.compare_meta(left, right));
     let rows = snippets
         .iter()
@@ -619,6 +620,7 @@ fn snippet_meta_summary(snippet: &SnippetMeta, catalog: &MetadataCatalog) -> ser
         "tags": snippet.tags,
         "pinned": snippet.pinned,
         "locked": snippet.locked,
+        "subscribed": snippet.subscribed,
         "created_at": snippet.created_at,
         "modified_at": snippet.modified_at,
         "fingerprint": snippet.fingerprint,

@@ -843,6 +843,7 @@ pub(crate) fn load_validated_metadata(library: &Library) -> Result<Option<Metada
         .packages
         .into_iter()
         .map(|pkg| SnippetMeta {
+            subscribed: pkg.manifest.subscribed_fragment().is_some(),
             id: pkg.manifest.id,
             title: pkg.manifest.title,
             folder: pkg.folder,

@@ -32,6 +32,8 @@ Use \-\-force only when overwriting concurrent changes or bypassing a lock is in
 .PP
 The external\-editor form accepts \-\-create to create a missing snippet before opening it. It cannot be combined with \-\-if\-hash or content and metadata mutation flags; use snip create for non\-interactive creation. On a missing selector, \-\-folder, \-\-tag, and \-\-language configure the new snippet. A selector containing a slash uses everything before the final slash as the folder and the final component as the title.
 .PP
+The content of a fragment that follows a remote file is read\-only, and \-\-force does not change that; run snip subscribe detach first to edit it. See snip\-subscribe(1).
+.PP
 Global options are described in snip(1).
 .SH "COMMANDS"
 .SS "snip edit"
@@ -381,6 +383,7 @@ snip folder move Scripts/Shell Archive/Shell
 .BR snip\-create (1),
 .BR snip\-query (1),
 .BR snip\-trash (1),
+.BR snip\-subscribe (1),
 .BR sniplib (5),
 .BR snip\-agents (7)
 .SH "VERSION"
