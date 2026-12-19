@@ -163,6 +163,9 @@ fixed input: Select an item or fragment
 .SS "list"
 Live while the snippet list has focus.
 .TP
+\fBD\fR
+subscribe.diff: Compare the selected subscription with upstream
+.TP
 \fBE\fR
 snippet.edit\-note: Edit the selected fragment note
 .TP
@@ -177,6 +180,9 @@ snippet.toggle\-pin: Pin or unpin the selected snippet
 .TP
 \fBR\fR
 snippet.edit\-readme: Edit the selected snippet README
+.TP
+\fBc\fR
+subscribe.check: Ask upstream about the selected subscription without updating it
 .TP
 \fBd\fR
 snippet.move\-to\-trash: Move the selected snippet to trash
@@ -202,11 +208,17 @@ snippet.move: Move the selected snippet to another folder
 \fBn\fR
 snippet.new: Create a snippet
 .TP
+\fBo\fR
+subscribe.open\-browser: Open the source of the selected subscription in a browser
+.TP
 \fBr\fR
 snippet.rename: Rename the selected snippet
 .TP
 \fBt\fR
 snippet.edit\-tags: Edit the selected snippet tags
+.TP
+\fBu\fR
+subscribe.update: Update the selected subscription now, whatever its rule
 .TP
 \fBv\fR
 snippet.open\-gui: Open the selected fragment in the configured GUI editor
@@ -243,6 +255,9 @@ preview.collapse\-fragments: Collapse the fragment list
 \fB=\fR
 preview.expand\-fragments: Expand the fragment list
 .TP
+\fBD\fR
+subscribe.diff: Compare the selected subscription with upstream
+.TP
 \fBE\fR
 snippet.edit\-note: Edit the selected fragment note
 .TP
@@ -257,6 +272,9 @@ snippet.toggle\-pin: Pin or unpin the selected snippet
 .TP
 \fBR\fR
 snippet.edit\-readme: Edit the selected snippet README
+.TP
+\fBc\fR
+subscribe.check: Ask upstream about the selected subscription without updating it
 .TP
 \fBd\fR
 snippet.move\-to\-trash: Move the selected snippet to trash
@@ -282,11 +300,17 @@ snippet.move: Move the selected snippet to another folder
 \fBn\fR
 snippet.new: Create a snippet
 .TP
+\fBo\fR
+subscribe.open\-browser: Open the source of the selected subscription in a browser
+.TP
 \fBr\fR
 snippet.rename: Rename the selected snippet
 .TP
 \fBt\fR
 snippet.edit\-tags: Edit the selected snippet tags
+.TP
+\fBu\fR
+subscribe.update: Update the selected subscription now, whatever its rule
 .TP
 \fBv\fR
 snippet.open\-gui: Open the selected fragment in the configured GUI editor
@@ -579,14 +603,23 @@ palette.open: Open the command palette
 .SS "subscribe"
 Live while the Subscribe panel is open. Takes over the keyboard.
 .TP
+\fBC\fR
+subscribe.check\-all: Ask upstream about every subscription without updating any
+.TP
+\fBD\fR
+subscribe.diff: Compare the selected subscription with upstream
+.TP
 \fBG / End\fR
 nav.last: Move to the last item
 .TP
-\fBP\fR
-subscribe.pull\-all: Update every subscription now, whatever its rule
+\fBU\fR
+subscribe.update\-all: Update every subscription now, whatever its rule
 .TP
 \fBa\fR
 subscribe.attach: Make the selected snippet follow a remote text file
+.TP
+\fBc\fR
+subscribe.check: Ask upstream about the selected subscription without updating it
 .TP
 \fBd\fR
 subscribe.detach: Stop following upstream and make the content editable
@@ -612,14 +645,8 @@ subscribe.new: Create a snippet that follows a remote text file
 \fBo\fR
 subscribe.open\-browser: Open the source of the selected subscription in a browser
 .TP
-\fBp\fR
-subscribe.pull: Update the selected subscription now, whatever its rule
-.TP
-\fBr\fR
-subscribe.check\-all: Ask upstream about every subscription without updating any
-.TP
-\fBv\fR
-subscribe.diff: Compare the selected subscription with upstream
+\fBu\fR
+subscribe.update: Update the selected subscription now, whatever its rule
 .TP
 \fBy\fR
 subscribe.copy\-url: Copy the source URL of the selected subscription
