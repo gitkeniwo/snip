@@ -9,8 +9,8 @@ The key words MUST, MUST NOT, SHOULD, and MAY are used in the sense of RFC 2119.
 modifies one.
 
 This is `schema_version = 1`. Every TOML manifest defined by this format carries
-its own `schema_version`; nested records such as `source`, `remotes`, and
-`fragments` inherit the version of their containing manifest.
+its own `schema_version`; nested records such as `source`, `remotes`,
+`fragments`, and `subscription` inherit the version of their containing manifest.
 
 ## Conformance in brief
 
@@ -248,7 +248,8 @@ report malformed legacy source metadata without hiding the snippet.
 Per fragment, `id`, `title`, `language`, and `file` are required. `id` MUST be
 unique within the snippet. Trimmed `title` and `language` values MUST be
 non-empty. `note` is OPTIONAL. `source_language` is an OPTIONAL string recording
-the importing tool's own language name.
+the importing tool's own language name. `subscription` is an OPTIONAL table; see
+[Subscriptions](#subscriptions).
 
 `file` and `note` are non-empty package-relative paths. Their stored separator
 MUST be `/`; they MUST NOT contain `\`, empty components, `.`, `..`, or `:` and
@@ -387,6 +388,57 @@ README uses `README.md`. Empty fragment or README content makes the payload
 invalid; empty notes are omitted.
 
 Remotes carry no authority: deleting the entry loses the link, not the snippet.
+
+## Subscriptions
+
+A fragment MAY follow a remote text file. Its content then comes from that
+upstream, while the file itself stays an ordinary managed file in the package:
+it is read, searched, fingerprinted, and versioned like any other.
+
+```toml
+[[fragments]]
+id = "f22e0f61-ef44-4021-9380-5ec4842b80b5"
+title = "SKILL.md"
+language = "markdown"
+file = "fragments/001-SKILL.md"
+
+[fragments.subscription]
+url = "https://github.com/octocat/skills/blob/main/review/SKILL.md"
+digest = "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+update = "check"
+```
+
+| Field | Type | Required | Meaning / validation |
+|---|---|---|---|
+| `url` | string | yes | The upstream; a non-empty `https://` URL. |
+| `digest` | string | yes | 64-character lowercase BLAKE3 digest defined below. |
+| `update` | string | no | `manual`, `check`, or `apply`. Absent means the reader's own configuration decides. |
+
+`digest` is the plain, unkeyed BLAKE3 hash of the exact fragment bytes last
+written from upstream, with no length prefix, filename, or newline
+normalization. Fragment content that no longer matches it was modified locally.
+
+`update` says when a tool should follow the upstream: `manual` only on an
+explicit request, `check` by reporting available changes without writing them,
+and `apply` by writing them.
+
+Writers MUST NOT emit more than one subscribed fragment per snippet, nor a
+subscription in a snippet that has a `gist` remote. Writers MUST emit valid
+values for the fields above. Readers SHOULD report a violation, including an
+unknown `update` value, but MUST keep the snippet readable.
+
+A subscribed fragment's content is read-only. A writer MUST NOT change it except
+to store bytes obtained from `url`, updating `digest` in the same package
+replacement, and SHOULD NOT change the package or fragment path when doing so.
+Title, language, note, README, tags, folder, and every other piece of metadata
+remain editable. Writers MUST preserve the record when they move, retitle,
+reorder, trash, or restore the snippet. Removing the record ends the
+subscription and leaves the content as an ordinary editable fragment.
+
+A subscription carries no check time, HTTP validator, or error, because such
+machine-local state would make the library change without its content changing.
+The record is an additive field, so `schema_version` remains 1; a reader that
+does not know it preserves it as an unknown field.
 
 ## Trash
 

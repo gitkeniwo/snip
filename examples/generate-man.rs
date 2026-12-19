@@ -28,7 +28,7 @@ const MANUAL: &str = "Snip Manual";
 const GLOBAL_ARGS: &[&str] = &["library", "output", "color", "simplified_ui"];
 const MANAGED_SECTIONS: &[&str] = &["1", "5", "7"];
 const FORMAT_DIGEST: &str =
-    "blake3:c285afc607604a7accdfe433ee4d10489614e611d274a98d5b95d23686664d36";
+    "blake3:d199c8ec967fe5c579a77611220a03a9b9f09394a6d910ee5b6d4918c0c44163";
 const THEMES_DIGEST: &str =
     "blake3:e89bb1c502bc22f30b0c6657816e4aa3f45236d4fd1a422e33ee7c9053a348b5";
 const SNIPLIB_SOURCES: &[DerivedSource] =
