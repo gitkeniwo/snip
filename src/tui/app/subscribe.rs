@@ -33,6 +33,9 @@ pub struct SubscribeState {
     pub run: Option<SubscribeRun>,
     /// Shown inside the panel, in place of its overview.
     pub view: Option<DiffView>,
+    /// The panel was opened for a diff alone: closing it, or having no diff
+    /// to show, goes back to where the user was.
+    pub direct: bool,
     /// First visible row of the overview, for terminals too short for it.
     pub scroll: usize,
     request: Option<Request>,
@@ -47,8 +50,9 @@ pub enum RunKind {
     /// The sync on start. It never sets a status message.
     Startup,
     Check,
-    PullAll,
-    PullOne,
+    UpdateAll,
+    UpdateOne,
+    CheckOne,
 }
 
 pub struct SubscribeRun {
@@ -175,6 +179,7 @@ impl SubscribeState {
             default_rule,
             run: None,
             view: None,
+            direct: false,
             scroll: 0,
             request: None,
             fetcher: Fetcher::from_env(),
@@ -337,10 +342,10 @@ impl App {
                     };
                     ops::sync(&library, &fetcher, &items, &options, &mut progress);
                 }
-                RunKind::Check => {
+                RunKind::Check | RunKind::CheckOne => {
                     ops::check(&library, &fetcher, &items, &cancel, &mut progress);
                 }
-                RunKind::PullAll | RunKind::PullOne => {
+                RunKind::UpdateAll | RunKind::UpdateOne => {
                     let options = PullOptions {
                         cancel,
                         ..PullOptions::default()
@@ -359,7 +364,7 @@ impl App {
         let Some(sender) = self.subscribe.sender.clone() else {
             return;
         };
-        let id = self.begin_run(RunKind::PullOne, 1);
+        let id = self.begin_run(RunKind::UpdateOne, 1);
         let cancel = self.run_cancel();
         let library = self.library.clone();
         let fetcher = self.subscribe.fetcher.clone();
@@ -576,17 +581,22 @@ impl App {
             .subscribe
             .run
             .as_ref()
-            .is_some_and(|active| active.id == run && active.kind == RunKind::PullOne);
+            .is_some_and(|active| active.id == run && active.kind == RunKind::UpdateOne);
         let closes_diff =
             item.action == Action::Updated || (applying && item.action == Action::Unchanged);
+        let mut close_direct = false;
         if let Some(view) = &mut self.subscribe.view
             && view.snippet_id() == item.id
         {
             if closes_diff {
                 self.subscribe.view = None;
+                close_direct = self.subscribe.direct;
             } else if applying && item.action == Action::Failed {
                 view.notice = item.message.clone();
             }
+        }
+        if close_direct {
+            self.close_subscribe_panel();
         }
         let Some(run) = self
             .subscribe
@@ -598,7 +608,7 @@ impl App {
         };
         run.done += 1;
         run.tally.count(&item);
-        if run.kind == RunKind::PullOne {
+        if matches!(run.kind, RunKind::UpdateOne | RunKind::CheckOne) {
             run.single = Some(single_message(&item));
         }
     }
@@ -618,8 +628,8 @@ impl App {
         };
         let message = match run.kind {
             RunKind::Startup => None,
-            RunKind::PullOne => run.single,
-            RunKind::Check | RunKind::PullAll => Some(run.tally.summary(run.kind, run.done)),
+            RunKind::UpdateOne | RunKind::CheckOne => run.single,
+            RunKind::Check | RunKind::UpdateAll => Some(run.tally.summary(run.kind, run.done)),
         };
         if let Some((text, level)) = message {
             self.set_status(text, level);
@@ -678,6 +688,13 @@ impl App {
     }
 
     fn show_reviewed(&mut self, result: Result<Box<ReviewedDiff>, Failure>) {
+        let nothing_to_show = match &result {
+            Ok(reviewed) => reviewed.diff.is_empty(),
+            Err(_) => true,
+        };
+        if nothing_to_show && self.subscribe.direct {
+            self.close_subscribe_panel();
+        }
         match result {
             Err(failure) => self.set_status(failure.message, StatusLevel::Error),
             Ok(reviewed) if reviewed.diff.is_empty() => {
@@ -686,7 +703,7 @@ impl App {
                         subscription,
                         digest,
                     } if subscription.record.digest != *digest => {
-                        "the local content already matches upstream; pull records it"
+                        "the local content already matches upstream; an update records it"
                     }
                     _ => "no changes upstream",
                 };
@@ -744,7 +761,7 @@ impl App {
                     && let Some(badge) = self.subscriptions.get(&id)
                 {
                     text.push_str(" to ");
-                    text.push_str(&badge.source);
+                    text.push_str(&crate::subscribe::joined_source(&badge.place, &badge.path));
                 }
                 for notice in notices {
                     text.push_str("; ");
@@ -811,9 +828,9 @@ impl Tally {
             parts.push("all up to date".to_owned());
         }
         let verb = if kind == RunKind::Check {
-            "checked"
+            "checked "
         } else {
-            "pulled"
+            ""
         };
         let level = if self.failed > 0 {
             StatusLevel::Error
@@ -821,7 +838,7 @@ impl Tally {
             StatusLevel::Info
         };
         let total = plural(done, "subscription", "subscriptions");
-        (format!("{verb} {total}: {}", parts.join(", ")), level)
+        (format!("{verb}{total}: {}", parts.join(", ")), level)
     }
 }
 
@@ -830,6 +847,16 @@ fn single_message(item: &ItemResult) -> (String, StatusLevel) {
     match item.action {
         Action::Updated => (format!("{title} updated"), StatusLevel::Info),
         Action::Unchanged => (format!("{title} is up to date"), StatusLevel::Info),
+        // Only a check reports an update without applying it.
+        Action::UpdateAvailable if item.reason == Some(Reason::AlreadyMatches) => (
+            format!("{title} already matches upstream; an update records it"),
+            StatusLevel::Info,
+        ),
+        Action::UpdateAvailable => (format!("{title} has an update"), StatusLevel::Info),
+        Action::Skipped if item.reason == Some(Reason::Edited) => (
+            format!("{title}: the local content was modified"),
+            StatusLevel::Info,
+        ),
         _ => (
             item.message
                 .clone()

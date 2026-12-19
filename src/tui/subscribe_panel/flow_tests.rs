@@ -21,6 +21,7 @@ use crate::tui::app::{App, Effect};
 use crate::tui::event::AppEvent;
 use crate::tui::modal::{Modal, Recognized};
 use crate::tui::persist::SessionState;
+use crate::tui::preview::PreviewTarget;
 use crate::tui::state::{Pane, SortMode, StatusLevel};
 
 /// Serves `www/<last URL segment>`. While `gate` exists, requests hang.
@@ -345,20 +346,25 @@ fn panel_shows_the_verdict_the_snippet_and_the_library() {
             &[
                 " Subscriptions ",
                 "● everything is up to date",
-                "2 subscribed · 2 current",
+                "2 subscribed",
                 "─ THIS SNIPPET ─",
                 "title       guide",
                 "S✓ current",
-                "source      GitHub · o/r · docs/guide.md",
-                "rule        follow config (check)",
-                "p  pull",
-                "v  diff",
+                "source      o/r  docs/guide.md",
+                "rule        same as library (check)",
+                "u  update",
+                "c  check",
+                "D  diff",
                 "d  detach",
                 "─ LIBRARY ─",
-                "i  on start   ( ) manual  (•) check  ( ) apply",
+                "─ SYNC ON STARTUP ─",
+                "i  change",
+                "[ ] manual  do nothing until you check or update",
+                "[x] check   look for updates, leave files alone",
+                "[ ] apply   look for updates and write them",
                 "last check",
-                "r  check all",
-                "r  check all   P  pull all   n  new from url",
+                "C  check all",
+                "C  check all   U  update all   n  new from url",
                 "Esc / Ctrl-f  close",
             ],
         );
@@ -369,7 +375,7 @@ fn panel_shows_the_verdict_the_snippet_and_the_library() {
         let screen = session.screen(100, 32).join("\n");
         assert!(screen.contains("not subscribed"), "{screen}");
         assert!(screen.contains("a  subscribe this snippet"), "{screen}");
-        for hidden in ["p  pull ", "v  diff", "m  rule", "d  detach"] {
+        for hidden in ["u  update", "D  diff", "m  rule", "d  detach"] {
             assert!(!screen.contains(hidden), "{hidden}: {screen}");
         }
         session.ctrl('f');
@@ -393,10 +399,17 @@ fn panel_fits_narrow_and_short_terminals() {
         session.sees(
             width,
             40,
-            &["THIS SNIPPET", "LIBRARY", "p  pull", "check all"],
+            &["THIS SNIPPET", "LIBRARY", "u  update", "check all"],
         );
     }
-    session.sees(36, 40, &["i  on start  check"]);
+    // Narrow panels wrap the explanation and keep every rule name.
+    for width in [30, 36] {
+        session.sees(
+            width,
+            48,
+            &["i  change", "[ ] manual", "[x] check", "[ ] apply", "until"],
+        );
+    }
 
     // Too short for everything: the rest can be scrolled to.
     session.sees(64, 14, &["THIS SNIPPET", "↓ more"]);
@@ -450,7 +463,7 @@ fn rules_cycle_and_the_startup_rule_is_saved() {
         let stored = world.library.resolve_one(&skill.id.to_string()).unwrap();
         assert_eq!(stored.subscribed_fragment().unwrap().1.rule(), expected);
     }
-    assert_eq!(session.status().0, "update rule: follow config (check)");
+    assert_eq!(session.status().0, "update rule: same as library (check)");
     assert_eq!(session.app.preview_scroll, 3);
 
     std::fs::write(
@@ -465,7 +478,7 @@ fn rules_cycle_and_the_startup_rule_is_saved() {
         assert_eq!(saved.extra["future"].as_str(), Some("kept"));
         assert_eq!(session.app.subscribe.default_rule.label(), expected);
     }
-    assert_eq!(session.status().0, "subscriptions on start: check");
+    assert_eq!(session.status().0, "sync on startup: check");
 }
 
 #[test]
@@ -533,7 +546,7 @@ fn adding_from_a_url_prefills_everything_and_selects_the_snippet() {
         30,
         &[
             "New snippet from a URL",
-            "GitHub · o/r · docs/guide.md",
+            "o/r  docs/guide.md",
             "pinned to revision 0123456",
             "Enter fetch",
         ],
@@ -737,10 +750,7 @@ fn attaching_identical_content_links_at_once() {
     assert!(session.app.subscribe.view.is_none());
     assert!(session.app.subscribe.open);
     assert_eq!(session.app.selected_snippet().unwrap().title, "Mine");
-    assert_eq!(
-        session.status().0,
-        "subscribed to GitHub · o/r · docs/guide.md"
-    );
+    assert_eq!(session.status().0, "subscribed to o/r  docs/guide.md");
 }
 
 #[test]
@@ -755,7 +765,7 @@ fn attaching_different_content_asks_first() {
     session.sees(
         100,
         30,
-        &["Diff · Mine", "replace with GitHub", "- mine", "+ theirs"],
+        &["Diff of Mine", "replace with o/r", "- mine", "+ theirs"],
     );
     session.press(KeyCode::Esc);
     assert!(session.app.subscribe.open && session.app.subscribe.view.is_none());
@@ -797,7 +807,7 @@ fn a_locked_snippet_cannot_be_attached_or_pulled() {
     }
     let mut session = world.session();
     session.ctrl('f');
-    for (snippet, key) in [(&skill, 'p'), (&plain, 'a')] {
+    for (snippet, key) in [(&skill, 'u'), (&plain, 'a')] {
         session.select(snippet);
         session.press(KeyCode::Char(key));
         assert_eq!(
@@ -811,6 +821,30 @@ fn a_locked_snippet_cannot_be_attached_or_pulled() {
     }
 }
 
+#[test]
+fn the_panel_counts_what_differs_and_explains_a_snippets_own_rule() {
+    let world = World::new();
+    let own = world.subscribe("guide.md", "one\n", Some(UpdateRule::Apply));
+    let edited = world.subscribe("edited.md", "one\n", None);
+    world.subscribe("same.md", "one\n", None);
+    world.edit_on_disk(&edited, "mine\n");
+    let mut session = world.session();
+    session.select(&own);
+    session.ctrl('f');
+    session.sees(
+        100,
+        40,
+        &[
+            "3 subscribed",
+            "  1 edited",
+            "rule        apply  look for updates and write them",
+        ],
+    );
+    let screen = session.screen(100, 40).join("\n");
+    assert!(!screen.contains("2 current") && !screen.contains("subscribed ·"));
+    session.sees(48, 48, &["rule        apply"]);
+}
+
 // ---------------------------------------------------------------------------
 // Diff
 
@@ -822,11 +856,11 @@ fn the_diff_scrolls_and_applies_what_was_reviewed() {
     let mut session = world.session();
     session.select(&skill);
     session.ctrl('f');
-    session.press(KeyCode::Char('v'));
+    session.press(KeyCode::Char('D'));
     session.sees(100, 30, &["fetching the diff…"]);
     assert!(session.app.status.is_none());
     session.wait("the diff", |app| app.subscribe.view.is_some());
-    session.sees(100, 30, &["+80 −80", "update from GitHub", "- old 0"]);
+    session.sees(100, 30, &["+80 −80", "update from o/r", "- old 0"]);
     for _ in 0..4 {
         session.press(KeyCode::Char('j'));
     }
@@ -862,7 +896,7 @@ fn a_background_result_leaves_an_open_diff_alone() {
     let mut session = world.session();
     session.select(&skill);
     session.ctrl('f');
-    session.press(KeyCode::Char('v'));
+    session.press(KeyCode::Char('D'));
     session.wait("the diff", |app| app.subscribe.view.is_some());
     session.handle(AppEvent::Subscribe(crate::tui::app::SubscribeEvent::Item {
         run: u64::MAX,
@@ -879,7 +913,7 @@ fn applying_after_upstream_changed_again_refreshes_the_diff() {
     let mut session = world.session();
     session.select(&skill);
     session.ctrl('f');
-    session.press(KeyCode::Char('v'));
+    session.press(KeyCode::Char('D'));
     session.wait("the diff", |app| app.subscribe.view.is_some());
 
     world.serve("guide.md", "three\n");
@@ -907,11 +941,11 @@ fn pulling_over_local_edits_shows_the_diff_first() {
     session.select(&skill);
     assert_eq!(session.state(&skill), SubState::Edited);
     session.ctrl('f');
-    session.press(KeyCode::Char('p'));
+    session.press(KeyCode::Char('u'));
     session.wait("the diff", |app| app.subscribe.view.is_some());
     session.sees(100, 30, &["- edited", "+ one"]);
     assert_eq!(world.on_disk(&skill), "edited\n");
-    session.press(KeyCode::Char('p'));
+    session.press(KeyCode::Char('u'));
     session.wait("the update", |app| app.subscribe.run.is_none());
     assert_eq!(world.on_disk(&skill), "one\n");
     assert_eq!(session.state(&skill), SubState::Current);
@@ -924,13 +958,13 @@ fn a_diff_without_changes_or_without_network_only_says_so() {
     let mut session = world.session();
     session.select(&skill);
     session.ctrl('f');
-    session.press(KeyCode::Char('v'));
+    session.press(KeyCode::Char('D'));
     session.wait("the answer", |app| app.status.is_some());
     assert_eq!(session.status(), ("no changes upstream", StatusLevel::Info));
 
     session.app.status = None;
     world.serve("guide.md.exit", "6");
-    session.press(KeyCode::Char('v'));
+    session.press(KeyCode::Char('D'));
     session.wait("the answer", |app| app.status.is_some());
     assert_eq!(
         session.status(),
@@ -948,6 +982,180 @@ fn a_diff_without_changes_or_without_network_only_says_so() {
     );
     // Being offline says nothing about the subscription itself.
     assert_eq!(session.state(&skill), SubState::Current);
+}
+
+// ---------------------------------------------------------------------------
+// Keys in the list and the preview
+
+#[test]
+fn update_and_check_work_from_the_list_and_the_preview() {
+    let world = World::new();
+    let skill = world.subscribe("guide.md", "one\n", Some(UpdateRule::Manual));
+    let mut session = world.session();
+    session.select(&skill);
+
+    session.press(KeyCode::Char('c'));
+    session.wait("the check", |app| app.subscribe.run.is_none());
+    assert_eq!(session.status(), ("guide is up to date", StatusLevel::Info));
+
+    world.serve("guide.md", "two\n");
+    session.app.focus = Pane::Preview;
+    session.press(KeyCode::Char('c'));
+    session.wait("the check", |app| app.subscribe.run.is_none());
+    assert_eq!(session.status(), ("guide has an update", StatusLevel::Info));
+    assert_eq!(world.on_disk(&skill), "one\n");
+
+    let opened = session.press(KeyCode::Char('o'));
+    assert!(matches!(opened.as_slice(), [Effect::OpenUrl(_)]));
+
+    session.press(KeyCode::Char('u'));
+    session.wait("the update", |app| app.subscribe.run.is_none());
+    assert_eq!(world.on_disk(&skill), "two\n");
+    assert_eq!(session.status(), ("guide updated", StatusLevel::Info));
+    assert!(!session.app.subscribe.open);
+}
+
+#[test]
+fn the_keys_only_explain_themselves_on_other_snippets() {
+    let world = World::new();
+    let plain = world.plain("Plain", "text\n");
+    let mut session = world.session();
+    session.select(&plain);
+    for key in ['u', 'c', 'D', 'o'] {
+        session.app.status = None;
+        assert!(session.press(KeyCode::Char(key)).is_empty());
+        assert_eq!(
+            session.status(),
+            ("this snippet is not subscribed", StatusLevel::Error),
+            "{key}"
+        );
+    }
+    assert!(!session.app.subscribe.open);
+    assert_eq!(world.requests(), 0);
+}
+
+#[test]
+fn a_diff_from_the_list_closes_back_to_the_list() {
+    let world = World::new();
+    let skill = world.subscribe("guide.md", "one\n", None);
+    world.serve("guide.md", "two\n");
+    let mut session = world.session();
+    session.select(&skill);
+
+    session.press(KeyCode::Char('D'));
+    session.sees(100, 30, &["fetching the diff…"]);
+    assert!(!session.screen(100, 30).join("\n").contains("THIS SNIPPET"));
+    session.wait("the diff", |app| app.subscribe.view.is_some());
+    session.press(KeyCode::Esc);
+    assert!(!session.app.subscribe.open);
+
+    session.press(KeyCode::Char('D'));
+    session.wait("the diff", |app| app.subscribe.view.is_some());
+    session.press(KeyCode::Enter);
+    session.wait("the update", |app| app.subscribe.run.is_none());
+    assert_eq!(world.on_disk(&skill), "two\n");
+    assert!(!session.app.subscribe.open);
+
+    // Nothing to show: only the status.
+    session.press(KeyCode::Char('D'));
+    session.wait("the answer", |app| !app.subscribe.open);
+    assert_eq!(session.status(), ("no changes upstream", StatusLevel::Info));
+}
+
+#[test]
+fn updating_over_local_edits_from_the_list_shows_the_diff() {
+    let world = World::new();
+    let skill = world.subscribe("guide.md", "one\n", None);
+    world.edit_on_disk(&skill, "edited\n");
+    let mut session = world.session();
+    session.select(&skill);
+    session.press(KeyCode::Char('u'));
+    session.wait("the diff", |app| app.subscribe.view.is_some());
+    assert_eq!(world.on_disk(&skill), "edited\n");
+    session.press(KeyCode::Char('u'));
+    session.wait("the update", |app| app.subscribe.run.is_none());
+    assert_eq!(world.on_disk(&skill), "one\n");
+    assert!(!session.app.subscribe.open);
+}
+
+#[test]
+fn the_bottom_bar_offers_only_what_works_on_a_subscribed_snippet() {
+    let world = World::new();
+    let skill = world.subscribe("guide.md", "one\n", None);
+    let plain = world.plain("Plain", "text\n");
+    let mut session = world.session();
+    session.select(&skill);
+
+    let bar = |session: &mut Session, width| session.screen(width, 30).pop().unwrap();
+    // The background of the key pill in front of `update`.
+    let pill = |session: &mut Session| {
+        let mut terminal = Terminal::new(TestBackend::new(160, 30)).unwrap();
+        let app = &mut session.app;
+        terminal
+            .draw(|frame| crate::tui::ui::draw(frame, app))
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        let row: Vec<_> = (0..160).map(|x| buffer[(x, 29)].symbol()).collect();
+        let start = (0..160).find(|x| row[*x..].concat().starts_with("update"))?;
+        let key = (0..start).rev().find(|x| row[*x] == "u")?;
+        Some(buffer[(key as u16, 29)].bg)
+    };
+    for focus in [Pane::List, Pane::Preview] {
+        session.app.focus = focus;
+        let full = bar(&mut session, 160);
+        for offered in ["update", "check", "diff", "open", "tags", "copy", "path"] {
+            assert!(full.contains(offered), "{offered}: {full}");
+        }
+        for refused in ["edit", "rename", "create"] {
+            assert!(!full.contains(refused), "{refused}: {full}");
+        }
+        assert_eq!(pill(&mut session), Some(session.app.theme.subscribe));
+    }
+    for width in [100, 80, 50] {
+        let narrow = bar(&mut session, width);
+        assert!(!narrow.contains("edit"), "{width}: {narrow}");
+        assert!(narrow.contains('D'), "{width}: {narrow}");
+    }
+
+    // The expanded fragment list.
+    session.app.focus = Pane::Preview;
+    session.press(KeyCode::Char('='));
+    assert!(session.app.fragment_context());
+    let expanded = bar(&mut session, 160);
+    assert!(expanded.contains("collapse"), "{expanded}");
+    assert!(!expanded.contains("edit"), "{expanded}");
+    session.press(KeyCode::Char('-'));
+
+    session.app.focus = Pane::List;
+    session.select(&plain);
+    let ordinary = bar(&mut session, 160);
+    assert!(ordinary.contains("edit"), "{ordinary}");
+    assert!(!ordinary.contains("update"), "{ordinary}");
+}
+
+#[test]
+fn a_locked_subscription_is_not_offered_an_update_and_a_readme_can_be_edited() {
+    let world = World::new();
+    let skill = world.subscribe("guide.md", "one\n", None);
+    let id = skill.id.to_string();
+    edit_snippet(
+        &world.library,
+        &id,
+        &EditOptions {
+            locked: Some(true),
+            ..EditOptions::default()
+        },
+    )
+    .unwrap();
+    let mut session = world.session();
+    session.select(&skill);
+    let full = session.screen(160, 30).pop().unwrap();
+    assert!(full.contains("check") && !full.contains("update"), "{full}");
+
+    session.app.preview_target = PreviewTarget::Readme;
+    session.app.focus = Pane::Preview;
+    let full = session.screen(160, 30).pop().unwrap();
+    assert!(full.contains("edit"), "{full}");
 }
 
 // ---------------------------------------------------------------------------
@@ -969,16 +1177,16 @@ fn checking_everything_reports_once_and_shows_progress_in_the_panel() {
     let mut session = world.session();
     session.ctrl('f');
     world.close_gate();
-    session.press(KeyCode::Char('r'));
+    session.press(KeyCode::Char('C'));
     assert!(session.app.subscription_check_running);
     assert!(session.app.status.is_none(), "not while it runs");
     session.sees(100, 34, &["progress    checking 0/3"]);
     let screen = session.screen(100, 34).join("\n");
-    assert!(!screen.contains("r  check all"), "{screen}");
+    assert!(!screen.contains("C  check all"), "{screen}");
 
     // A second run is refused.
     let run = session.app.subscribe.run.as_ref().unwrap().id;
-    session.press(KeyCode::Char('P'));
+    session.press(KeyCode::Char('U'));
     assert_eq!(session.status().0, "a subscription check is running");
     assert_eq!(session.app.subscribe.run.as_ref().unwrap().id, run);
     session.app.status = None;
@@ -1019,14 +1227,14 @@ fn pulling_everything_keeps_local_edits() {
     world.serve("edited.md", "two\n");
     let mut session = world.session();
     session.ctrl('f');
-    session.press(KeyCode::Char('P'));
+    session.press(KeyCode::Char('U'));
     session.wait("the end", |app| app.subscribe.run.is_none());
     assert_eq!(world.on_disk(&guide), "two\n");
     assert_eq!(world.on_disk(&edited), "mine\n");
     assert_eq!(
         session.status(),
         (
-            "pulled 2 subscriptions: 1 updated, 1 edited locally",
+            "2 subscriptions: 1 updated, 1 edited locally",
             StatusLevel::Info
         )
     );
@@ -1321,5 +1529,5 @@ fn every_action_is_in_the_palette() {
         .map(|found| crate::tui::command::get(found.id))
         .filter(|command| command.category == "Subscribe")
         .collect();
-    assert_eq!(listed.len(), 13);
+    assert_eq!(listed.len(), 14);
 }

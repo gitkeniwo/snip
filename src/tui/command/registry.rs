@@ -1002,14 +1002,14 @@ static COMMANDS: &[Command] = &[
         subscribe_attach
     ),
     command!(
-        SubscribePull,
-        "subscribe.pull",
+        SubscribeUpdate,
+        "subscribe.update",
         "Subscribe",
-        "Pull Update",
+        "Update This Snippet",
         "Update the selected subscription now, whatever its rule",
-        &["update", "refresh"],
-        can_pull_subscription,
-        subscribe_pull
+        &["pull", "refresh"],
+        can_update_subscription,
+        subscribe_update
     ),
     command!(
         SubscribeDiff,
@@ -1020,6 +1020,16 @@ static COMMANDS: &[Command] = &[
         &["compare", "review"],
         can_change_subscription,
         subscribe_diff
+    ),
+    command!(
+        SubscribeCheck,
+        "subscribe.check",
+        "Subscribe",
+        "Check This Snippet",
+        "Ask upstream about the selected subscription without updating it",
+        &["refresh"],
+        can_check_subscription,
+        subscribe_check
     ),
     command!(
         SubscribeApplyDiff,
@@ -1092,14 +1102,14 @@ static COMMANDS: &[Command] = &[
         subscribe_check_all
     ),
     command!(
-        SubscribePullAll,
-        "subscribe.pull-all",
+        SubscribeUpdateAll,
+        "subscribe.update-all",
         "Subscribe",
-        "Pull All",
+        "Update All",
         "Update every subscription now, whatever its rule",
-        &["update"],
+        &["pull"],
         can_run_subscriptions,
-        subscribe_pull_all
+        subscribe_update_all
     ),
     command!(
         TrashRestoreSelected,

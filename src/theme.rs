@@ -61,6 +61,9 @@ pub struct ThemeUi {
     pub foreground: ThemeColor,
     pub accent: ThemeColor,
     pub accent_alt: ThemeColor,
+    /// The identity colour of subscriptions. A theme file may leave it out,
+    /// and it is then `accent_alt`.
+    pub subscribe: ThemeColor,
     pub border: ThemeColor,
     pub muted: ThemeColor,
     pub selection_bg: ThemeColor,
@@ -132,6 +135,7 @@ struct RawUi {
     foreground: Option<String>,
     accent: Option<String>,
     accent_alt: Option<String>,
+    subscribe: Option<String>,
     border: Option<String>,
     muted: Option<String>,
     selection_bg: Option<String>,
@@ -235,7 +239,15 @@ fn resolve_raw(raw: RawTheme, parent: Option<Theme>) -> Result<Theme> {
         ui = Some(empty_ui());
     }
     let mut ui = ui.unwrap();
+    // A parent that left `subscribe` out has it equal to `accent_alt`, and the
+    // child's own `accent_alt` then carries over to it.
+    let follows_accent_alt = parent
+        .as_ref()
+        .is_none_or(|theme| theme.ui.subscribe == theme.ui.accent_alt);
     apply_ui(&mut ui, &raw.ui, &name)?;
+    if raw.ui.subscribe.is_none() && follows_accent_alt {
+        ui.subscribe = ui.accent_alt;
+    }
     if raw.extends.is_none() {
         require_all_ui(&raw.ui, &name)?;
     }
@@ -365,6 +377,8 @@ fn apply_ui(ui: &mut ThemeUi, raw: &RawUi, name: &str) -> Result<()> {
         };
     }
     ui_fields!(apply);
+    // Optional, so it is not one of the fields a standalone theme must name.
+    apply!(subscribe);
     Ok(())
 }
 
@@ -390,6 +404,7 @@ fn empty_ui() -> ThemeUi {
         foreground: black,
         accent: black,
         accent_alt: black,
+        subscribe: black,
         border: black,
         muted: black,
         selection_bg: black,
@@ -764,6 +779,30 @@ mod tests {
         assert_eq!(theme.ui.accent, ThemeColor::Rgb(1, 2, 3));
         assert_eq!(theme.ui.error, parent.ui.error);
         assert_eq!(theme.syntax, parent.syntax);
+    }
+
+    #[test]
+    fn a_theme_without_subscribe_takes_accent_alt_along_the_extends_chain() {
+        let standalone = to_toml(&load("dark-default").unwrap())
+            .unwrap()
+            .replace("name = \"dark-default\"", "name = \"old\"")
+            .lines()
+            .filter(|line| !line.starts_with("subscribe = "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let old = resolve_raw(parse_raw(&standalone, Some("old")).unwrap(), None).unwrap();
+        assert_eq!(old.ui.subscribe, old.ui.accent_alt);
+
+        let text = "schema_version = 1\nname = \"child\"\nappearance = \"dark\"\nextends = \"old\"\n[ui]\naccent_alt = \"#010203\"\n";
+        let raw = parse_raw(text, Some("child")).unwrap();
+        let child = resolve_raw(raw, Some(old)).unwrap();
+        assert_eq!(child.ui.subscribe, ThemeColor::Rgb(1, 2, 3));
+
+        // A parent that names it keeps it.
+        let parent = load("dark-default").unwrap();
+        let raw = parse_raw(&text.replace("\"old\"", "\"dark-default\""), Some("child")).unwrap();
+        let child = resolve_raw(raw, Some(parent.clone())).unwrap();
+        assert_eq!(child.ui.subscribe, parent.ui.subscribe);
     }
 
     #[test]

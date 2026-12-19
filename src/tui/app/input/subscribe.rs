@@ -28,18 +28,21 @@ impl App {
         self.git.open = false;
         self.gist.open = false;
         self.subscribe.open = true;
+        self.subscribe.direct = false;
         self.subscribe.scroll = 0;
     }
 
     pub(in super::super) fn close_subscribe_panel(&mut self) {
         self.subscribe.open = false;
         self.subscribe.view = None;
+        self.subscribe.direct = false;
         self.subscribe.abandon_request();
     }
 
-    /// Closes the diff first, then the panel.
+    /// Closes the diff first, then the panel. A diff that was opened from the
+    /// list closes both.
     pub(in super::super) fn dismiss_subscribe_panel(&mut self) {
-        if self.subscribe.view.take().is_none() {
+        if self.subscribe.direct || self.subscribe.view.take().is_none() {
             self.close_subscribe_panel();
         }
     }
@@ -48,7 +51,7 @@ impl App {
         self.selected_snippet().and_then(Subscription::of)
     }
 
-    pub(in super::super) fn pull_subscription(&mut self) {
+    pub(in super::super) fn update_subscription(&mut self) {
         if self.subscribe.view.is_some() {
             return self.apply_reviewed_diff();
         }
@@ -63,7 +66,7 @@ impl App {
         if edited {
             self.review_subscription();
         } else {
-            self.start_run(RunKind::PullOne, vec![subscription]);
+            self.start_run(RunKind::UpdateOne, vec![subscription]);
         }
     }
 
@@ -76,6 +79,7 @@ impl App {
         };
         if !self.subscribe.open {
             self.open_subscribe_panel();
+            self.subscribe.direct = true;
         }
         self.start_review(subscription);
     }
@@ -124,7 +128,7 @@ impl App {
         };
         match self.persist_startup_rule(next) {
             Ok(()) => self.set_status(
-                format!("subscriptions on start: {}", next.label()),
+                format!("sync on startup: {}", next.label()),
                 StatusLevel::Info,
             ),
             Err(error) => self.set_status(error.to_string(), StatusLevel::Error),
@@ -155,14 +159,20 @@ impl App {
         )));
     }
 
+    pub(in super::super) fn check_subscription(&mut self) {
+        if let Some(subscription) = self.selected_subscription() {
+            self.start_run(RunKind::CheckOne, vec![subscription]);
+        }
+    }
+
     pub(in super::super) fn check_subscriptions(&mut self) {
         let items = self.all_subscriptions();
         self.start_run(RunKind::Check, items);
     }
 
-    pub(in super::super) fn pull_all_subscriptions(&mut self) {
+    pub(in super::super) fn update_all_subscriptions(&mut self) {
         let items = self.all_subscriptions();
-        self.start_run(RunKind::PullAll, items);
+        self.start_run(RunKind::UpdateAll, items);
     }
 
     fn all_subscriptions(&self) -> Vec<Subscription> {
@@ -227,6 +237,15 @@ impl App {
 pub(crate) fn rule_text(rule: Option<UpdateRule>, default: UpdateRule) -> String {
     match rule {
         Some(rule) => rule.label().to_owned(),
-        None => format!("follow config ({})", default.label()),
+        None => format!("same as library ({})", default.label()),
+    }
+}
+
+/// What a rule does on startup, in a few words.
+pub(crate) fn rule_summary(rule: UpdateRule) -> &'static str {
+    match rule {
+        UpdateRule::Manual => "do nothing until you check or update",
+        UpdateRule::Check => "look for updates, leave files alone",
+        UpdateRule::Apply => "look for updates and write them",
     }
 }

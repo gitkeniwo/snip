@@ -75,6 +75,7 @@ pub fn check(theme: &Theme) -> Vec<Check> {
         ("tag", ui.tag, ui.background),
         ("accent", ui.accent, ui.background),
         ("accent_alt", ui.accent_alt, ui.background),
+        ("subscribe", ui.subscribe, ui.background),
         ("success", ui.success, ui.background),
         ("warning", ui.warning, ui.background),
         ("error", ui.error, ui.background),

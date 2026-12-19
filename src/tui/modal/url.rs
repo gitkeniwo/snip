@@ -1,6 +1,6 @@
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::Line;
 use ratatui::widgets::{Block, BorderType, Borders, Clear, Padding, Paragraph};
 use unicode_segmentation::UnicodeSegmentation;
@@ -9,6 +9,7 @@ use super::{ModalAction, TextInput};
 use crate::subscribe::{Target, parse};
 use crate::tui::help::wrap_words;
 use crate::tui::selection::text_width;
+use crate::tui::subscribe_panel::source_spans;
 use crate::tui::theme::TuiTheme;
 use crate::tui::widgets;
 
@@ -32,7 +33,8 @@ pub struct UrlModal {
 pub enum Recognized {
     Nothing,
     Source {
-        label: String,
+        place: String,
+        path: String,
         /// How the link will be changed.
         notices: Vec<String>,
     },
@@ -45,17 +47,21 @@ impl Recognized {
             return Self::Nothing;
         }
         match parse(url) {
-            Ok(parsed) => Self::Source {
-                label: match parsed.target {
-                    Target::File(source) => source.label,
-                    Target::Gist(page) => page.label,
-                },
-                notices: parsed
-                    .notices
-                    .iter()
-                    .map(|notice| notice.message())
-                    .collect(),
-            },
+            Ok(parsed) => {
+                let (place, path) = match parsed.target {
+                    Target::File(source) => (source.place, source.path),
+                    Target::Gist(page) => (page.place, String::new()),
+                };
+                Self::Source {
+                    place,
+                    path,
+                    notices: parsed
+                        .notices
+                        .iter()
+                        .map(|notice| notice.message())
+                        .collect(),
+                }
+            }
             Err(error) => Self::Unusable(error.message),
         }
     }
@@ -101,7 +107,10 @@ impl UrlModal {
             ))
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(theme.accent))
+            .border_style(Style::default().fg(match self.action {
+                ModalAction::SubscribeUrl { .. } => theme.subscribe,
+                _ => theme.accent,
+            }))
             .padding(Padding::horizontal(1));
         let inner = block.inner(popup);
         frame.render_widget(block, popup);
@@ -116,6 +125,7 @@ impl UrlModal {
     fn messages(&self, width: usize, theme: TuiTheme) -> Vec<Line<'static>> {
         let muted = Style::default().fg(theme.muted);
         let mut messages: Vec<(&str, Style)> = Vec::new();
+        let mut found = None;
         if let Some(error) = &self.error {
             messages.push((error, Style::default().fg(theme.error)));
             messages.extend(self.hint.as_deref().map(|hint| (hint, muted)));
@@ -125,11 +135,12 @@ impl UrlModal {
                     "Paste the link to a text file: a GitHub page, a gist, or any https:// URL.",
                     muted,
                 )),
-                Recognized::Source { label, notices } => {
-                    let found = Style::default()
-                        .fg(theme.success)
-                        .add_modifier(Modifier::BOLD);
-                    messages.push((label, found));
+                Recognized::Source {
+                    place,
+                    path,
+                    notices,
+                } => {
+                    found = Some(Line::from(source_spans(place, path, width, theme)));
                     let changed = Style::default().fg(theme.warning);
                     messages.extend(notices.iter().map(|notice| (notice.as_str(), changed)));
                 }
@@ -138,14 +149,12 @@ impl UrlModal {
             }
             messages.extend(self.busy.map(|label| (label, muted)));
         }
-        messages
-            .into_iter()
-            .flat_map(|(text, style)| {
-                wrap_words(text, width)
-                    .into_iter()
-                    .map(move |line| Line::styled(line.text, style))
-            })
-            .collect()
+        let wrapped = messages.into_iter().flat_map(|(text, style)| {
+            wrap_words(text, width)
+                .into_iter()
+                .map(move |line| Line::styled(line.text, style))
+        });
+        found.into_iter().chain(wrapped).collect()
     }
 }
 

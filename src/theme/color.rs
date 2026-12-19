@@ -249,6 +249,40 @@ pub fn ensure_contrast(
     )))
 }
 
+/// The smallest [`distinctness`] at which two colours read as different roles.
+pub const DISTINCT_FLOOR: f64 = 0.09;
+
+/// How far apart two RGB colours look: their distance in Oklab with lightness
+/// at half weight, since a role is recognised by its hue. `None` for colours
+/// that the terminal defines.
+pub fn distinctness(left: ThemeColor, right: ThemeColor) -> Option<f64> {
+    let [a, b] = [oklab(left)?, oklab(right)?];
+    Some(((0.5 * (a[0] - b[0])).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt())
+}
+
+fn oklab(color: ThemeColor) -> Option<[f64; 3]> {
+    let ThemeColor::Rgb(red, green, blue) = color else {
+        return None;
+    };
+    let linear = |channel: u8| {
+        let value = f64::from(channel) / 255.0;
+        if value <= 0.04045 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let [r, g, b] = [linear(red), linear(green), linear(blue)];
+    let l = (0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_992_9 * b).cbrt();
+    let m = (0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b).cbrt();
+    let s = (0.088_302_461_9 * r + 0.281_718_837_6 * g + 0.629_978_700_5 * b).cbrt();
+    Some([
+        0.210_454_255_3 * l + 0.793_617_785_0 * m - 0.004_072_046_8 * s,
+        1.977_998_495_1 * l - 2.428_592_205_0 * m + 0.450_593_709_9 * s,
+        0.025_904_037_1 * l + 0.782_771_766_2 * m - 0.808_675_766_0 * s,
+    ])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

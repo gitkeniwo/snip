@@ -18,12 +18,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `apply`; set with `rule` or the `subscribe.update` config key). Updates keep
   file paths, so symlinks to a subscribed file stay valid, and never replace
   local edits without `--force`.
-- **Subscriptions in the TUI.** `Ctrl-f` opens a panel with the state, source,
-  and rule of the selected snippet and of the whole library. It creates snippets
-  from a link, subscribes existing ones, shows an update as a diff before
-  applying it, and checks or pulls everything. Subscribed snippets have an `S`
-  badge and a `Subscribed` sidebar filter. When the TUI starts, it follows the
-  update rules in the background, like `snip subscribe sync`.
+- **Subscriptions in the TUI.** Subscribed snippets are tagged `[sub]` in the
+  preview, name their source there, and have an `S` badge and a `Subscribed`
+  sidebar filter. On a selected one, `u` updates, `c` checks, `D` shows the
+  update as a diff, and `o` opens the source. `Ctrl-f` opens a panel that does
+  the same for one or all of them, creates snippets from a link, subscribes
+  existing ones, and sets what happens on startup, when the update rules are
+  followed in the background like `snip subscribe sync`.
+- **A `subscribe` theme role**, the colour of subscriptions. Themes without it
+  use `accent_alt`.
 - **`snip list --subscribed`**, and a `subscribed` field on full `list` rows.
 
 ### Changed

@@ -55,8 +55,10 @@ pub struct FileSource {
     /// notices.
     pub url: String,
     pub fetch_url: String,
-    /// Short description, such as `GitHub · o/r · skills/x/SKILL.md`.
-    pub label: String,
+    /// Where it comes from, such as `o/r`, `gist owner`, or a host.
+    pub place: String,
+    /// The file there, such as `skills/x/SKILL.md`. Empty for a bare host.
+    pub path: String,
     /// The page to open for a person.
     pub browser_url: String,
     pub origin: Origin,
@@ -85,8 +87,17 @@ pub struct GistPage {
     /// Absent for the short `gist.github.com/<id>` form.
     pub owner: Option<String>,
     pub id: String,
-    pub label: String,
+    pub place: String,
     pub browser_url: String,
+}
+
+/// A place and a path as one plain string.
+pub fn joined_source(place: &str, path: &str) -> String {
+    if path.is_empty() {
+        place.to_owned()
+    } else {
+        format!("{place}  {path}")
+    }
 }
 
 /// Resolve what the user typed, or a URL read back from a manifest.
@@ -263,7 +274,8 @@ fn github(owner: &str, repo: &str, rest: &[&str], url: &Url) -> Result<ParsedSou
             fetch_url: ascii_url(&format!(
                 "https://raw.githubusercontent.com/{owner}/{repo}/{rest}"
             )),
-            label: printable(&format!("GitHub · {owner}/{repo} · {path}")),
+            place: printable(&format!("{owner}/{repo}")),
+            path: printable(&path),
             browser_url: page.clone(),
             url: page,
             origin: Origin::GitHub {
@@ -330,7 +342,8 @@ fn gist(url: &Url) -> Result<ParsedSource> {
             Target::File(FileSource {
                 fetch_url: ascii_url(&raw),
                 url: raw,
-                label: printable(&format!("Gist · {owner} · {}", percent_decode(file))),
+                place: printable(&format!("gist {owner}")),
+                path: printable(&percent_decode(file)),
                 browser_url,
                 origin: Origin::Gist {
                     owner: owner.to_owned(),
@@ -342,7 +355,7 @@ fn gist(url: &Url) -> Result<ParsedSource> {
         _ => Target::Gist(GistPage {
             owner: owner.map(str::to_owned),
             id: id.to_owned(),
-            label: format!("Gist · {}", owner.unwrap_or(id)),
+            place: format!("gist {}", owner.unwrap_or(id)),
             browser_url,
         }),
     };
@@ -363,15 +376,11 @@ fn web(url: &Url) -> Result<ParsedSource> {
         full.push_str(query);
     }
     let path = percent_decode(url.path.trim_matches('/'));
-    let label = if path.is_empty() {
-        url.authority.clone()
-    } else {
-        format!("{} · {path}", url.authority)
-    };
     Ok(ParsedSource {
         target: Target::File(FileSource {
             fetch_url: ascii_url(&full),
-            label: printable(&label),
+            place: printable(&url.authority),
+            path: printable(&path),
             browser_url: full.clone(),
             url: full,
             origin: Origin::Web,
@@ -506,7 +515,8 @@ mod tests {
                     url: "https://github.com/o/r/blob/main/skills/x/SKILL.md".to_owned(),
                     fetch_url: "https://raw.githubusercontent.com/o/r/main/skills/x/SKILL.md"
                         .to_owned(),
-                    label: "GitHub · o/r · skills/x/SKILL.md".to_owned(),
+                    place: "o/r".to_owned(),
+                    path: "skills/x/SKILL.md".to_owned(),
                     browser_url: "https://github.com/o/r/blob/main/skills/x/SKILL.md".to_owned(),
                     origin: Origin::GitHub {
                         owner: "o".to_owned(),
@@ -531,14 +541,17 @@ mod tests {
             source.fetch_url,
             "https://raw.githubusercontent.com/o/r/feat/a%20b/d%C3%A9/%E6%97%A5.md"
         );
-        assert_eq!(source.label, "GitHub · o/r · a b/dé/日.md");
+        assert_eq!(
+            joined_source(&source.place, &source.path),
+            "o/r  a b/dé/日.md"
+        );
 
         let (source, _) = file("https://raw.githubusercontent.com/o/r/refs/heads/main/a/b.md");
         assert_eq!(
             source.fetch_url,
             "https://raw.githubusercontent.com/o/r/refs/heads/main/a/b.md"
         );
-        assert_eq!(source.label, "GitHub · o/r · a/b.md");
+        assert_eq!(joined_source(&source.place, &source.path), "o/r  a/b.md");
     }
 
     #[test]
@@ -602,7 +615,7 @@ mod tests {
             let (gist, notices) = page(&input);
             assert_eq!(gist.owner.as_deref(), Some("u"));
             assert_eq!(gist.id, ID);
-            assert_eq!(gist.label, "Gist · u");
+            assert_eq!(gist.place, "gist u");
             assert_eq!(gist.browser_url, format!("https://gist.github.com/u/{ID}"));
             assert!(notices.is_empty());
         }
@@ -634,7 +647,7 @@ mod tests {
             let (source, notices) = file(&input);
             assert_eq!(source.url, canonical);
             assert_eq!(source.fetch_url, canonical);
-            assert_eq!(source.label, "Gist · u · a b.md");
+            assert_eq!(joined_source(&source.place, &source.path), "gist u  a b.md");
             assert_eq!(
                 source.browser_url,
                 format!("https://gist.github.com/u/{ID}")
@@ -663,11 +676,20 @@ mod tests {
         assert_eq!(source.url, url);
         assert_eq!(source.fetch_url, url);
         assert_eq!(source.browser_url, url);
-        assert_eq!(source.label, "example.com:8443 · Docs/a b.txt");
+        assert_eq!(
+            joined_source(&source.place, &source.path),
+            "example.com:8443  Docs/a b.txt"
+        );
         assert_eq!(source.origin, Origin::Web);
         assert!(notices.is_empty());
 
-        assert_eq!(file("https://Example.com").0.label, "example.com");
+        assert_eq!(
+            joined_source(
+                &file("https://Example.com").0.place,
+                &file("https://Example.com").0.path
+            ),
+            "example.com"
+        );
         // Not a file page, but still a legitimate download.
         let release = "https://github.com/o/r/releases/download/v1/install.sh";
         assert_eq!(file(release).0.url, release);
@@ -732,6 +754,6 @@ mod tests {
     #[test]
     fn labels_never_contain_control_characters() {
         let (source, _) = file("https://github.com/o/r/blob/main/a%1b%5b31m.md");
-        assert!(!source.label.chars().any(char::is_control));
+        assert!(!source.path.chars().any(char::is_control));
     }
 }

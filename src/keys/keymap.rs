@@ -248,15 +248,16 @@ impl Keymap {
         keymap.bind(Gist, GistVerifyRemote, &["r"]);
         keymap.bind(Gist, UiDismiss, &["esc"]);
 
-        keymap.bind(Subscribe, SubscribePull, &["p"]);
-        keymap.bind(Subscribe, SubscribeDiff, &["v"]);
+        keymap.bind(Subscribe, SubscribeUpdate, &["u"]);
+        keymap.bind(Subscribe, SubscribeDiff, &["D"]);
+        keymap.bind(Subscribe, SubscribeCheck, &["c"]);
         keymap.bind(Subscribe, SubscribeCycleRule, &["m"]);
         keymap.bind(Subscribe, SubscribeOpenInBrowser, &["o"]);
         keymap.bind(Subscribe, SubscribeCopyUrl, &["y"]);
         keymap.bind(Subscribe, SubscribeDetach, &["d"]);
         keymap.bind(Subscribe, SubscribeCycleStartupRule, &["i"]);
-        keymap.bind(Subscribe, SubscribeCheckAll, &["r"]);
-        keymap.bind(Subscribe, SubscribePullAll, &["P"]);
+        keymap.bind(Subscribe, SubscribeCheckAll, &["C"]);
+        keymap.bind(Subscribe, SubscribeUpdateAll, &["U"]);
         keymap.bind(Subscribe, SubscribeNew, &["n"]);
         keymap.bind(Subscribe, SubscribeAttach, &["a"]);
         keymap.bind(Subscribe, SubscribeApplyDiff, &["enter"]);
@@ -367,6 +368,10 @@ impl Mode {
 
 fn bind_snippet_actions(keymap: &mut Keymap, mode: Mode) {
     use CommandId::*;
+    keymap.bind(mode, SubscribeUpdate, &["u"]);
+    keymap.bind(mode, SubscribeCheck, &["c"]);
+    keymap.bind(mode, SubscribeDiff, &["D"]);
+    keymap.bind(mode, SubscribeOpenInBrowser, &["o"]);
     keymap.bind(mode, SnippetNew, &["n"]);
     keymap.bind(mode, SnippetEditContent, &["e"]);
     keymap.bind(mode, SnippetEditNote, &["E"]);

@@ -16,8 +16,10 @@ use super::super::theme::TuiTheme;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SubscriptionBadge {
     pub state: SubState,
-    /// The short source text, or the URL itself when it cannot be resolved.
-    pub source: String,
+    /// Where it comes from, or the URL itself when it cannot be resolved.
+    pub place: String,
+    /// The file at that place; empty when there is none to name.
+    pub path: String,
     /// Unix time of the last check that upstream answered.
     pub checked_at: Option<i64>,
     /// What is wrong upstream.
@@ -31,13 +33,14 @@ pub fn compute(store: &StateStore, snippet: &Snippet) -> Option<SubscriptionBadg
     let (index, record) = snippet.subscribed_fragment()?;
     let fragment = snippet.loaded_fragments.get(index)?;
     let cached = store.load(fragment.id, &record.url);
-    let source = match parse(&record.url).map(|parsed| parsed.target) {
-        Ok(Target::File(file)) => file.label,
-        _ => record.url.clone(),
+    let (place, path) = match parse(&record.url).map(|parsed| parsed.target) {
+        Ok(Target::File(file)) => (file.place, file.path),
+        _ => (record.url.clone(), String::new()),
     };
     Some(SubscriptionBadge {
         state: evaluate(&record.digest, fragment.content.as_bytes(), cached.as_ref()),
-        source,
+        place,
+        path,
         checked_at: cached
             .as_ref()
             .and_then(|state| state.checked_at.as_deref())
@@ -72,5 +75,8 @@ pub fn glyph(state: SubState, theme: TuiTheme) -> [Span<'static>; 2] {
         SubState::Problem => ("!", theme.error),
     };
     let style = Style::default().fg(color).add_modifier(Modifier::BOLD);
-    [Span::styled("S", style), Span::styled(mark, style)]
+    [
+        Span::styled("S", style.fg(theme.subscribe)),
+        Span::styled(mark, style),
+    ]
 }

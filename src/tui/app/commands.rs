@@ -81,14 +81,15 @@ pub(crate) fn has_subscription(app: &App) -> CommandState {
     match app.selected_snippet() {
         None => CommandState::Disabled("no snippet selected"),
         Some(snippet) if snippet.subscribed_fragment().is_none() => {
-            CommandState::Disabled("this snippet has no subscription")
+            CommandState::Disabled("this snippet is not subscribed")
         }
         Some(_) => CommandState::Enabled,
     }
 }
 /// For the actions that the diff view does not offer.
 pub(crate) fn no_subscription_diff(app: &App) -> CommandState {
-    if app.subscribe.view.is_some() {
+    // A diff asked for from the list is already open while it is fetched.
+    if app.subscribe.view.is_some() || app.subscribe.direct {
         DIFF_OPEN
     } else {
         CommandState::Enabled
@@ -100,11 +101,11 @@ pub(crate) fn can_change_subscription(app: &App) -> CommandState {
         state => state,
     }
 }
-pub(crate) fn can_pull_subscription(app: &App) -> CommandState {
+pub(crate) fn can_update_subscription(app: &App) -> CommandState {
     if app.subscribe.view.is_some() {
         return can_apply_diff(app);
     }
-    match has_subscription(app) {
+    match can_change_subscription(app) {
         CommandState::Enabled => {}
         state => return state,
     }
@@ -114,6 +115,12 @@ pub(crate) fn can_pull_subscription(app: &App) -> CommandState {
         RUN_ACTIVE
     } else {
         CommandState::Enabled
+    }
+}
+pub(crate) fn can_check_subscription(app: &App) -> CommandState {
+    match can_change_subscription(app) {
+        CommandState::Enabled if app.subscribe.run.is_some() => RUN_ACTIVE,
+        state => state,
     }
 }
 pub(crate) fn can_apply_diff(app: &App) -> CommandState {
@@ -135,7 +142,7 @@ pub(crate) fn can_apply_diff(app: &App) -> CommandState {
     }
 }
 pub(crate) fn can_run_subscriptions(app: &App) -> CommandState {
-    if app.subscribe.view.is_some() {
+    if no_subscription_diff(app) != CommandState::Enabled {
         DIFF_OPEN
     } else if app.subscriptions.is_empty() {
         CommandState::Disabled("nothing is subscribed")
@@ -146,7 +153,7 @@ pub(crate) fn can_run_subscriptions(app: &App) -> CommandState {
     }
 }
 pub(crate) fn can_add_subscription(app: &App) -> CommandState {
-    if app.subscribe.view.is_some() {
+    if no_subscription_diff(app) != CommandState::Enabled {
         DIFF_OPEN
     } else if app.subscribe.is_writing() {
         CommandState::Disabled("a subscription is being saved")
@@ -508,14 +515,15 @@ effect!(gist_detach, app => app.open_gist_detach_modal());
 effect!(gist_delete, app => app.open_gist_delete_modal());
 effect!(gist_verify, app => app.verify_gist());
 effect!(subscribe_toggle_panel, app => if app.subscribe.open { app.close_subscribe_panel() } else { app.open_subscribe_panel() });
-effect!(subscribe_pull, app => app.pull_subscription());
+effect!(subscribe_update, app => app.update_subscription());
 effect!(subscribe_diff, app => app.review_subscription());
+effect!(subscribe_check, app => app.check_subscription());
 effect!(subscribe_apply_diff, app => app.apply_reviewed_diff());
 effect!(subscribe_cycle_rule, app => app.cycle_subscription_rule());
 effect!(subscribe_detach, app => app.open_subscription_detach());
 effect!(subscribe_cycle_startup_rule, app => app.cycle_startup_rule());
 effect!(subscribe_check_all, app => app.check_subscriptions());
-effect!(subscribe_pull_all, app => app.pull_all_subscriptions());
+effect!(subscribe_update_all, app => app.update_all_subscriptions());
 effect!(subscribe_new, app => app.open_subscribe_url(None));
 effect!(subscribe_attach, app => app.open_subscribe_attach());
 pub(crate) fn subscribe_open_browser(app: &mut App) -> Vec<Effect> {

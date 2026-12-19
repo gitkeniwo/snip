@@ -227,6 +227,17 @@ pub fn draw_bottom_bar(frame: &mut Frame<'_>, app: &App, area: Rect) {
         return;
     }
     let mode_stack = Mode::stack(app);
+    // The list or the preview shows a subscribed snippet, so the bar is about
+    // its source.
+    let subscribed = !app.git.open
+        && !app.gist.open
+        && !app.subscribe.open
+        && app.fragment_grab.is_none()
+        && !app.trash.open
+        && app.focus != Pane::Sidebar
+        && app
+            .selected_snippet()
+            .is_some_and(|snippet| snippet.subscribed_fragment().is_some());
     let (full_specs, medium_specs, compact_specs): (
         &[ShortcutSpec],
         &[ShortcutSpec],
@@ -292,20 +303,21 @@ pub fn draw_bottom_bar(frame: &mut Frame<'_>, app: &App, area: Rect) {
     } else if app.subscribe.open {
         (
             &[
-                shortcut!("pull"; SUBSCRIBE => SubscribePull),
+                shortcut!("update"; SUBSCRIBE => SubscribeUpdate),
+                shortcut!("check"; SUBSCRIBE => SubscribeCheck),
                 shortcut!("diff"; SUBSCRIBE => SubscribeDiff),
                 shortcut!("check all"; SUBSCRIBE => SubscribeCheckAll),
                 shortcut!("new"; SUBSCRIBE => SubscribeNew),
                 shortcut!("close"; SUBSCRIBE => UiDismiss),
             ],
             &[
-                shortcut!("pull"; SUBSCRIBE => SubscribePull),
+                shortcut!("update"; SUBSCRIBE => SubscribeUpdate),
                 shortcut!("diff"; SUBSCRIBE => SubscribeDiff),
                 shortcut!("new"; SUBSCRIBE => SubscribeNew),
                 shortcut!("close"; SUBSCRIBE => UiDismiss),
             ],
             &[
-                shortcut!(""; SUBSCRIBE => SubscribePull),
+                shortcut!(""; SUBSCRIBE => SubscribeUpdate),
                 shortcut!(""; SUBSCRIBE => SubscribeNew),
                 shortcut!(""; SUBSCRIBE => UiDismiss),
             ],
@@ -365,6 +377,36 @@ pub fn draw_bottom_bar(frame: &mut Frame<'_>, app: &App, area: Rect) {
                 shortcut!(""; TRASH => TrashPurgeSelected),
             ],
         )
+    } else if subscribed {
+        let mode = if app.focus == Pane::List {
+            LIST
+        } else {
+            PREVIEW
+        };
+        (
+            &[
+                shortcut!("update"; mode => SubscribeUpdate),
+                shortcut!("check"; mode => SubscribeCheck),
+                shortcut!("diff"; mode => SubscribeDiff),
+                shortcut!("open"; mode => SubscribeOpenInBrowser),
+                shortcut!("edit"; mode => SnippetEditContent),
+                shortcut!("tags"; mode => SnippetEditTags),
+                shortcut!("copy"; GLOBAL => CopyContent),
+                shortcut!("path"; GLOBAL => CopyManagedPath),
+            ],
+            &[
+                shortcut!("update"; mode => SubscribeUpdate),
+                shortcut!("check"; mode => SubscribeCheck),
+                shortcut!("diff"; mode => SubscribeDiff),
+                shortcut!("edit"; mode => SnippetEditContent),
+                shortcut!("copy"; GLOBAL => CopyContent),
+            ],
+            &[
+                shortcut!(""; mode => SubscribeUpdate),
+                shortcut!(""; mode => SubscribeDiff),
+                shortcut!(""; GLOBAL => CopyContent),
+            ],
+        )
     } else {
         match app.focus {
             Pane::Sidebar => (
@@ -417,12 +459,19 @@ pub fn draw_bottom_bar(frame: &mut Frame<'_>, app: &App, area: Rect) {
             }
         }
     };
-    // This panel only offers what applies to the selected snippet.
+    // Nothing offers to edit content that follows its source, or to update a
+    // locked snippet. The subscriptions panel only offers what applies.
+    let read_only = app.subscribed_content_selected();
+    let locked = app.selected_snippet().is_some_and(|snippet| snippet.locked);
     let applicable = |specs: &[ShortcutSpec]| -> Vec<ShortcutSpec> {
         let applies = |id: &CommandId| (command::get(*id).state)(app) == CommandState::Enabled;
         specs
             .iter()
             .filter(|spec| !app.subscribe.open || spec.commands.iter().all(applies))
+            .filter(|spec| {
+                !(read_only && spec.commands.contains(&CommandId::SnippetEditContent)
+                    || subscribed && locked && spec.commands.contains(&CommandId::SubscribeUpdate))
+            })
             .copied()
             .collect()
     };
@@ -480,9 +529,10 @@ pub fn draw_bottom_bar(frame: &mut Frame<'_>, app: &App, area: Rect) {
     let right = widgets::square_end(shortcut_pills_with_primary(
         actions,
         app.theme,
-        if app.git.open
+        if app.subscribe.open || subscribed {
+            app.theme.subscribe
+        } else if app.git.open
             || app.gist.open
-            || app.subscribe.open
             || app.trash.open
             || app.fragment_grab.is_some()
             || app.fragment_context()

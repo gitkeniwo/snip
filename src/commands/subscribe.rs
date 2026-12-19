@@ -15,8 +15,8 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use super::output::{print_record, print_records};
 use crate::cli::{
     ColorMode, OutputMode, RuleArg, SubscribeAddArgs, SubscribeArgs, SubscribeAttachArgs,
-    SubscribeCommand, SubscribePullArgs, SubscribeRuleArgs, SubscribeSelectorArgs,
-    SubscribeStatusArgs, UpdateRuleArg,
+    SubscribeCommand, SubscribeRuleArgs, SubscribeSelectorArgs, SubscribeStatusArgs,
+    SubscribeUpdateArgs, UpdateRuleArg,
 };
 
 pub fn command_subscribe(
@@ -341,7 +341,7 @@ fn render_diff(diff: &Diff, url: &str, color: bool) -> String {
     out
 }
 
-fn command_pull(library: &Library, args: &SubscribePullArgs, output: OutputMode) -> Result<()> {
+fn command_pull(library: &Library, args: &SubscribeUpdateArgs, output: OutputMode) -> Result<()> {
     let mut subscriptions: Vec<Subscription> = Vec::new();
     if args.all {
         subscriptions = ops::list(library)?;
@@ -467,7 +467,7 @@ fn summary(results: &[ItemResult]) -> String {
             .filter(|result| result.action == action)
             .count();
         if count > 0 {
-            line.push_str(&format!(" · {count} {}", action.label()));
+            line.push_str(&format!(", {count} {}", action.label()));
         }
     }
     line

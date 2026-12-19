@@ -17,6 +17,7 @@ use super::super::panel_text::binding_label;
 use super::super::selection::cluster_width;
 use super::super::theme::TuiTheme;
 use super::super::widgets;
+use super::location::source_spans;
 use super::text::key_style;
 
 const MAX_WIDTH: u16 = 110;
@@ -139,16 +140,22 @@ pub(super) fn draw_diff(frame: &mut Frame<'_>, area: Rect, app: &mut App) {
     let Some(view) = &mut app.subscribe.view else {
         return;
     };
-    let (title, source, effect) = match &view.reviewed.purpose {
+    let (title, place, path, effect) = match &view.reviewed.purpose {
         DiffPurpose::Pull { subscription, .. } => {
-            let source = app
-                .subscriptions
-                .get(&subscription.snippet_id)
-                .map_or(&subscription.record.url, |badge| &badge.source);
-            (&subscription.title, source, "update from")
+            let (place, path) = app.subscriptions.get(&subscription.snippet_id).map_or_else(
+                || (subscription.record.url.as_str(), ""),
+                |badge| (badge.place.as_str(), badge.path.as_str()),
+            );
+            (&subscription.title, place, path, "update from")
         }
         DiffPurpose::Attach { target, candidate } => {
-            (&target.title, &candidate.source.label, "replace with")
+            let source = &candidate.source;
+            (
+                &target.title,
+                source.place.as_str(),
+                source.path.as_str(),
+                "replace with",
+            )
         }
     };
     frame.render_widget(Clear, popup);
@@ -156,12 +163,13 @@ pub(super) fn draw_diff(frame: &mut Frame<'_>, area: Rect, app: &mut App) {
     let title_width = usize::from(popup.width.saturating_sub(12));
     let block = Block::default()
         .title(Line::from(format!(
-            " Diff · {} ",
+            " Diff of {} ",
             widgets::truncate_end(title, title_width)
         )))
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme.accent))
+        .border_style(Style::default().fg(theme.subscribe))
+        .title_style(Style::default().fg(theme.subscribe))
         .padding(Padding::horizontal(1));
     let inner = block.inner(popup);
     frame.render_widget(block, popup);
@@ -180,10 +188,10 @@ pub(super) fn draw_diff(frame: &mut Frame<'_>, area: Rect, app: &mut App) {
     ];
     let used: usize = counts.iter().map(Span::width).sum();
     let mut summary = counts.to_vec();
-    summary.push(Span::styled(
-        widgets::truncate_end(&format!("  {effect} {source}"), width.saturating_sub(used)),
-        Style::default().fg(theme.muted),
-    ));
+    let effect = format!("  {effect} ");
+    let room = width.saturating_sub(used + effect.len());
+    summary.push(Span::styled(effect, Style::default().fg(theme.muted)));
+    summary.extend(source_spans(place, path, room, theme));
     let mut header = vec![Line::from(summary)];
     if applying {
         header.push(Line::styled("applying…", Style::default().fg(theme.accent)));

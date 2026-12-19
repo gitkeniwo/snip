@@ -30,7 +30,7 @@ const MANAGED_SECTIONS: &[&str] = &["1", "5", "7"];
 const FORMAT_DIGEST: &str =
     "blake3:d199c8ec967fe5c579a77611220a03a9b9f09394a6d910ee5b6d4918c0c44163";
 const THEMES_DIGEST: &str =
-    "blake3:e89bb1c502bc22f30b0c6657816e4aa3f45236d4fd1a422e33ee7c9053a348b5";
+    "blake3:604f14fba7f2f2f8ca673d7aab5b673a237b1954ea665df9115b44ca379fd06c";
 const SNIPLIB_SOURCES: &[DerivedSource] =
     &[derived_source("FORMAT.md", FORMAT_DIGEST, "FORMAT_DIGEST")];
 const THEME_SOURCES: &[DerivedSource] = &[derived_source(
