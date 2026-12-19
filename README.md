@@ -958,70 +958,74 @@ snippets carry no marker.
 
 ## Follow remote files
 
-`snip subscribe` keeps a fragment up to date with a text file somewhere else,
-such as an agent skill on GitHub. The file is stored in your library like any
-other, so it is searchable, backed up by Git, and available offline, but its
-content is read-only. Paste the link from the browser:
+Subscribe to a text file on the web, such as an agent skill on GitHub, and snip
+keeps a copy in your library that you can update whenever the original changes.
+The copy works offline, is searched and backed up like any other snippet, and is
+read-only.
+
+### In the TUI
+
+1. Press `Ctrl-f`, then `n`, and paste a link. The address of a GitHub file page
+   is enough; you don't need the raw link.
+2. Confirm the title and pick a folder.
+3. Later, when the list shows `S↓`, select the snippet, press `D` to see what
+   changed, and `Enter` to apply it.
+
+With a subscribed snippet selected:
+
+| Key | |
+|---|---|
+| `c` | check for an update |
+| `D` | show the difference |
+| `u` | update |
+| `o` | open the source in a browser |
+| `Ctrl-f` | everything else: check or update all, rules, detach |
+
+To turn a snippet you already have into a subscription, select it and press
+`Ctrl-f`, then `a`. If its text differs from the source, you see the difference
+before anything is replaced.
+
+| Marker | |
+|---|---|
+| `S✓` | same as the source when last checked |
+| `S↓` | an update is available |
+| `S+` | you changed the local copy; updates will not overwrite it |
+| `S!` | the source is gone or no longer a text file; your copy is kept |
+
+### On the command line
 
 ```bash
 snip subscribe add https://github.com/o/r/blob/main/skills/audit/SKILL.md --folder Skills
-snip subscribe status --check    # ask upstream; writes nothing to your snippets
+snip subscribe status --check    # is there anything new?
 snip subscribe diff audit        # what would change
 snip subscribe pull audit        # update it
-snip list --subscribed
+snip subscribe detach audit      # stop following; the text becomes editable
 ```
 
-GitHub pages, raw links, gists (`--file` picks one of several files), and any
-other `https://` URL that returns text all work. snip fetches with `curl`, and
-uses `gh` for private GitHub repositories if you are logged in. `attach` makes
-an existing one-fragment snippet follow a URL, and `detach` turns a subscription
-back into an ordinary, editable snippet.
+### Which links work
 
-`snip subscribe sync` goes through all subscriptions and follows each one's
-update rule:
+GitHub file pages and raw links, gists, and any other `https://` link that
+returns UTF-8 text up to 1 MiB, such as GitLab's raw links. Web pages, folders,
+and whole repositories do not. snip needs `curl`, and for private GitHub files
+the GitHub CLI (`gh auth login`).
 
-| Rule | `sync` |
-| --- | --- |
-| `manual` | leaves it alone |
-| `check` (default) | reports that an update is available |
-| `apply` | writes the update |
+### Updating automatically
 
-Set the default with `snip config set subscribe.update <rule>`, and override it
-with `snip subscribe rule <selector> <rule>`. Use `apply` only for sources you
-trust: it writes whatever upstream publishes, without showing it to you.
+When the TUI starts, it checks your subscriptions in the background.
+`snip subscribe sync` does the same from a script. What happens to an update
+depends on the rule:
 
-Local edits are never lost silently. `sync` skips a file you changed, and `pull`
-refuses it unless you pass `--force`. If upstream disappears or returns a web
-page, your copy stays as it is. Checking does not touch any tracked file, so the
-library's Git tree stays clean.
+| Rule | |
+|---|---|
+| `manual` | never checked unless you ask |
+| `check` (default) | reported, not written |
+| `apply` | written without asking; only for sources you trust |
 
-**In the TUI**, `Ctrl-f` opens the subscriptions panel. `n` creates a snippet
-from a link and `a` subscribes the selected one; if its text differs from the
-source, you see the diff before anything is replaced. `v` shows what an update
-would change and `Enter` applies exactly that version. `p` pulls the selected
-snippet, `m` switches its rule, `o` and `y` open and copy its link, and `d`
-detaches it. `r` checks and `P` pulls all subscriptions.
+Set the default with `snip config set subscribe.update <rule>`, or a single
+subscription with `snip subscribe rule <selector> <rule>`.
 
-The TUI also runs `sync` in the background when it starts, after any automatic
-Git pull; `i` in the panel switches the default rule, and `manual` turns this
-off. While it runs, the `Subscribed` line in the sidebar shows `…`, and `↓2`
-afterwards if two updates are waiting. Subscribed snippets carry `S✓` in the
-list, `S↓` when an update is available, `S+` after a local edit, and `S!` when
-the source has a problem.
-
-**Symlinks.** An update keeps the file's path, so you can link to it from
-wherever another tool expects it:
-
-```bash
-mkdir -p ~/.claude/skills/audit
-ln -s "$(snip path audit --fragment 1)" ~/.claude/skills/audit/SKILL.md
-```
-
-Moving or retitling the snippet changes the path and breaks such a link. So do
-renaming its folder, `snip organize`, and changing the fragment's language.
-
-**Session-start hook.** To refresh subscriptions whenever a coding agent starts,
-run `sync` from its hook. For Claude Code, in `~/.claude/settings.json`:
+To run it whenever Claude Code starts, add this to `~/.claude/settings.json`.
+`sync` exits 0 when you are offline, so it won't disturb the session:
 
 ```json
 {
@@ -1033,9 +1037,17 @@ run `sync` from its hook. For Claude Code, in `~/.claude/settings.json`:
 }
 ```
 
-`sync` exits 0 when a source fails or the network is down, so it does not
-disturb the session. It prints one summary line, plus a line for each
-subscription that needs attention.
+### Using a subscribed file elsewhere
+
+An update keeps the file where it is, so you can link to it:
+
+```bash
+mkdir -p ~/.claude/skills/audit
+ln -s "$(snip path audit --fragment 1)" ~/.claude/skills/audit/SKILL.md
+```
+
+Renaming or moving the snippet, renaming its folder, changing its language, or
+running `snip organize` changes the path, and you have to link again.
 
 ## Manual pages
 
