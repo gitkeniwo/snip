@@ -723,6 +723,16 @@ static COMMANDS: &[Command] = &[
         library_toggle_published
     ),
     command!(
+        LibraryToggleSubscribedFilter,
+        "library.toggle-subscribed",
+        "Library",
+        "Toggle Subscribed Filter",
+        "Show or hide subscribed snippets",
+        &["subscribe", "subscription"],
+        enabled,
+        library_toggle_subscribed
+    ),
+    command!(
         GitToggleConsole,
         "git.toggle-console",
         "Git",

@@ -1010,6 +1010,20 @@ impl App {
         !self.gist_badges.is_empty() || !self.subscriptions.is_empty()
     }
 
+    /// Published and subscribed exclude each other, so turning one filter on
+    /// turns the other off.
+    pub(super) fn flip_published_filter(&mut self) {
+        self.filter.published = !self.filter.published;
+        self.filter.subscribed &= !self.filter.published;
+        self.refresh_visible();
+    }
+
+    pub(super) fn flip_subscribed_filter(&mut self) {
+        self.filter.subscribed = !self.filter.subscribed;
+        self.filter.published &= !self.filter.subscribed;
+        self.refresh_visible();
+    }
+
     pub(crate) fn apply_snippet_delete(&mut self, deleted_id: Uuid) {
         self.mutate_catalog(|catalog| {
             if let Some(pos) = catalog
@@ -1069,7 +1083,7 @@ impl App {
                 })
                 .collect()
         } else {
-            // The sidebar folder and published filters are applied via the
+            // The sidebar folder, published and subscribed filters are applied via the
             // predicate, so the query only carries the tag. Substring matching
             // cannot fail, hence the query is always constructible here.
             let query = SearchQuery::new(&self.search.query, false)
@@ -1142,6 +1156,9 @@ impl App {
 
     pub(super) fn matches_filter(&self, snippet: &Snippet) -> bool {
         if self.filter.published && crate::gist::find(snippet).is_none() {
+            return false;
+        }
+        if self.filter.subscribed && snippet.subscribed_fragment().is_none() {
             return false;
         }
         if self.filter.uncategorized {
